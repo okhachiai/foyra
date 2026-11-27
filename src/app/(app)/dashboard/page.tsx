@@ -104,7 +104,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     <>
       <PageHeader
         eyebrow={`Foyra / ${t("Overview")}`}
-        title={t("Your money, crystal clear.")}
+        title={t("Dashboard")}
         subtitle={<>{situation}.{!current && <> <Link href="/dashboard">{t("Back to the current budget")}</Link></>}</>}
         actions={
           <>

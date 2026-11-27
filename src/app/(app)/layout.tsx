@@ -7,12 +7,13 @@ import { getI18n } from "@/lib/i18n-server";
 import { logoutAction } from "@/app/actions";
 import { Crumbs, LanguageSelect, Nav, PrefsNav, TabBar, ThemeToggle, TopActions } from "@/app/nav";
 import { Icon } from "@/components/ui/icon";
+import { ModalOrigin } from "@/components/ui/form-modal";
 import { LogoMark } from "@/components/ui/logo";
 import { ProgressBar } from "@/components/ui/progress";
 
 
 /** Shell of signed-in pages (route group (app)): sidebar + top bar. */
-export default async function AppLayout({ children }: { children: React.ReactNode }) {
+export default async function AppLayout({ children, modal }: { children: React.ReactNode; modal: React.ReactNode }) {
   const user = await requireUser();
   const { period, plan, due } = await getShell(user.householdId, parseDay(todayIn(user.household.timezone))!);
   const { t, intl } = await getI18n();
@@ -78,6 +79,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </div>
         </header>
         <main id="content" tabIndex={-1}>{children}</main>
+        {modal}
+        <ModalOrigin />
         <TabBar due={due} logout={logout} />
       </div>
     </div>

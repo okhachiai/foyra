@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { LOCALE_NAMES, LOCALES, THEME_COOKIE, type T } from "@/lib/i18n";
@@ -167,8 +168,14 @@ export function SettingsNav({ admin }: { admin: boolean }) {
   const path = usePathname();
   const { t } = useI18n();
   const current = SETTINGS.findLast(([href]) => isActive(path, href))?.[0];
+  const nav = useRef<HTMLElement>(null);
+  // Narrow screens scroll the tabs: bring the active one into view (scrolls the strip only, not the page).
+  useEffect(() => {
+    const el = nav.current?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (el && nav.current) nav.current.scrollLeft = el.offsetLeft - (nav.current.clientWidth - el.offsetWidth) / 2;
+  }, [path]);
   return (
-    <nav aria-label={t("Settings")} className="subnav">
+    <nav ref={nav} aria-label={t("Settings")} className="subnav">
       {SETTINGS.filter(([, , adminOnly]) => admin || !adminOnly).map(([href, label]) => (
         <Link key={href} href={href} aria-current={href === current ? "page" : undefined}>{t(label)}</Link>
       ))}

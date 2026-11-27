@@ -7,6 +7,7 @@ import { changePasswordAction } from "@/app/actions";
 import { ActionForm, Field } from "@/app/form";
 import { SettingsNav } from "@/app/nav";
 import { getI18n } from "@/lib/i18n-server";
+import { PasswordInput } from "@/components/ui/password-input";
 
 export default async function ProfilePage({ searchParams }: { searchParams: Promise<{ ok?: string }> }) {
   const user = await requireUser();
@@ -36,9 +37,9 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
           <SectionHeader title={t("Change the password")} subtitle={t("Other open sessions will be closed.")} />
           <ActionForm action={changePasswordAction}>
             <input type="text" name="username" autoComplete="username" value={user.email} readOnly hidden />
-            <Field name="current" label={t("Current password")}><input name="current" type="password" required autoComplete="current-password" /></Field>
-            <Field name="password" label={t("New password")} hint={t("8 characters minimum.")}><input name="password" type="password" required minLength={8} autoComplete="new-password" /></Field>
-            <Field name="confirm" label={t("Confirmation")}><input name="confirm" type="password" required minLength={8} autoComplete="new-password" /></Field>
+            <Field name="current" label={t("Current password")}><PasswordInput name="current" required autoComplete="current-password" /></Field>
+            <Field name="password" label={t("New password")} hint={t("8 characters minimum.")}><PasswordInput name="password" required minLength={8} autoComplete="new-password" /></Field>
+            <Field name="confirm" label={t("Confirmation")}><PasswordInput name="confirm" required minLength={8} autoComplete="new-password" /></Field>
             <div className="form-actions"><button type="submit">{t("Change the password")}</button></div>
           </ActionForm>
         </Card>

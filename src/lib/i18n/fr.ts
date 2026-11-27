@@ -135,6 +135,7 @@ const dict: Record<string, string> = {
   "Budgets already created are never changed by these settings.": "Les budgets déjà créés ne sont jamais modifiés par ces réglages.",
   "Calendar": "Calendrier",
   "Calendar for {month}": "Calendrier de {month}",
+  "Close": "Fermer",
   "Cancel": "Annuler",
   "Carried over to next month": "Reprise le mois suivant",
   "Carry over": "Reprendre",
@@ -716,7 +717,6 @@ const dict: Record<string, string> = {
   "you@example.com": "vous@exemple.fr",
   "Your account and your password.": "Votre compte et votre mot de passe.",
   "Your first name": "Votre prénom",
-  "Your money, crystal clear.": "Votre argent, en toute clarté.",
   "Your profile, language, the household and how monthly budgets are created.": "Votre profil, la langue, le foyer et la création des budgets mensuels.",
   "Your sign-in identifier.": "Votre identifiant de connexion.",
   "{amount} left": "{amount} restants",
@@ -805,6 +805,8 @@ const dict: Record<string, string> = {
   "Next budget": "Budget suivant",
   "Open": "Ouvert",
   "Closed": "Fermé",
+  "Day": "Jour",
+  "Running total by day, {month}": "Cumul jour par jour, {month}",
 };
 
 export default dict;

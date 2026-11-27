@@ -119,6 +119,7 @@ components:
 Name: Foyra
 Colors: primary: accent #147d69; secondary: expense #db7559; tertiary: warning #d5b35c; neutral: ivory-ground #f5f7f3; primary: accent-tint #dcefe7; primary: hero-forest #234a46 (+2 more in the sidecar)
 Fonts: Urbanist (title, section, kpi, body, label, micro)
+Type ramp (px): display 36, title 30, kpi 32, title-sm 24, kpi-sm 28, figure 20, section 19, lead 18, body 15, small 14, label 13, micro 12; inputs 16 (iOS zoom). No size outside the ramp.
 Spacing: tap 44px, card-padding 20px, page-gutter 32px
 Radius: xs 4px, sm 8px, md 10px, lg 16px, pill 999px
 North Star: "The Calm Ledger"

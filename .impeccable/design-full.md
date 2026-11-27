@@ -172,6 +172,7 @@ A restrained green-and-ivory palette with coral as the single warm counterweight
 - **KPI** (700, 2rem, 1.1, -0.02em): headline money figures, never wrapped.
 - **Body** (500, 0.9375rem / 15px, 1.5): default text.
 - **Label** (600, 0.8125rem, 1.4): field labels, notes, breadcrumbs.
+- **Intermediate steps:** display 2.25rem, title-sm 1.5rem, kpi-sm 1.75rem, figure 1.25rem, lead 1.125rem, small 0.875rem. Every font-size in `globals.css` is a `var(--text-*)` token; the only literal is the 16px form-control size.
 - **Micro** (700, 0.75rem, 0.08em, uppercase): table headers, sidebar group titles, weekday heads.
 
 ### Named Rules

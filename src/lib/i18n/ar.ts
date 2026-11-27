@@ -135,6 +135,7 @@ const dict: Record<string, string> = {
   "Budgets already created are never changed by these settings.": "لا تتغير الميزانيات المنشأة مسبقًا بهذه الإعدادات أبدًا.",
   "Calendar": "التقويم",
   "Calendar for {month}": "تقويم {month}",
+  "Close": "إغلاق",
   "Cancel": "إلغاء",
   "Carried over to next month": "يُرحّل إلى الشهر التالي",
   "Carry over": "ترحيل",
@@ -716,7 +717,6 @@ const dict: Record<string, string> = {
   "you@example.com": "you@example.com",
   "Your account and your password.": "حسابك وكلمة مرورك.",
   "Your first name": "اسمك الأول",
-  "Your money, crystal clear.": "أموالك، بكل وضوح.",
   "Your profile, language, the household and how monthly budgets are created.": "ملفك الشخصي واللغة والمنزل وطريقة إنشاء الميزانيات الشهرية.",
   "Your sign-in identifier.": "معرّف تسجيل الدخول الخاص بك.",
   "{amount} left": "متبقٍ {amount}",
@@ -805,6 +805,8 @@ const dict: Record<string, string> = {
   "Next budget": "الميزانية التالية",
   "Open": "مفتوحة",
   "Closed": "مغلقة",
+  "Day": "اليوم",
+  "Running total by day, {month}": "المجموع التراكمي يوماً بيوم، {month}",
 };
 
 export default dict;

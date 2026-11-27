@@ -20,6 +20,7 @@ import { ProgressBar } from "@/components/ui/progress";
 import { Stat } from "@/components/ui/stat";
 import { budgetAction, createBudgetAction, deleteBudgetAction, importBudgetAction, planAction, updateBudgetPeriodAction } from "@/app/actions";
 import { ActionForm, Field } from "@/app/form";
+import { FormModal } from "@/components/ui/form-modal";
 import { Fold, SubFold } from "./fold";
 
 /** Planned lines split by their category type (see groupOf); a line without a category is variable. English source labels. */
@@ -34,10 +35,10 @@ const SECTIONS: [Group, string][] = [
  * Columns of a budget line. Mobile: checkbox, label, planned; actual, gap and actions go below.
  * sm+: checkbox, label, planned, actual, gap, carry-over, actions — fixed widths, aligned despite sub-line indentation.
  */
-const COLS = "grid-cols-[1.5rem_minmax(0,1fr)_7rem] items-center gap-x-3 lg:grid-cols-[1.5rem_minmax(0,1fr)_7.5rem_7rem_6.5rem_2rem_7.25rem]";
+const COLS = "grid-cols-[1.5rem_minmax(0,1fr)_6rem] items-center gap-x-2 sm:gap-x-3 lg:grid-cols-[1.5rem_minmax(0,1fr)_7.5rem_7rem_6.5rem_2rem_7.25rem]";
 
 /** One-line form: ActionForm's borderless <fieldset> carries the layout. */
-const ROW = "[&_fieldset]:m-0 [&_fieldset]:flex [&_fieldset]:min-w-0 [&_fieldset]:flex-wrap [&_fieldset]:items-center [&_fieldset]:gap-3 [&_fieldset]:border-0 [&_fieldset]:p-0";
+const ROW = "max-sm:[&_fieldset]:flex-col max-sm:[&_fieldset]:items-stretch max-sm:[&_fieldset_.field]:w-full [&_fieldset]:m-0 [&_fieldset]:flex [&_fieldset]:min-w-0 [&_fieldset]:flex-wrap [&_fieldset]:items-end [&_fieldset]:gap-3 [&_fieldset]:border-0 [&_fieldset]:p-0";
 
 type Budget = NonNullable<Awaited<ReturnType<typeof getBudgetById>>>;
 const STATE_BADGE = { upcoming: ["info", "Upcoming"], open: ["success", "Open"], closed: ["muted", "Closed"] } as const;
@@ -49,7 +50,7 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
   const { t, intl } = await getI18n();
   const today = todayIn(user.household.timezone);
   const todayDate = parseDay(today)!;
-  const budget = opening ? null : await pickBudget(user.householdId, todayDate, b);
+  const budget = await pickBudget(user.householdId, todayDate, b);
   const all = await listBudgets(user.householdId);
   const nav = budget && (await neighbours(user.householdId, budget));
   const money = (cents: number) => formatCents(cents, user.household.currency, intl);
@@ -110,40 +111,45 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
     </ActionForm>
   );
 
-  if (!budget) {
+  /** Form to open a budget: opening date, then the income lines (carried over or from the category templates). */
+  const createForm = async () => {
     const incomes = incomeLines(await budgetSeeds(prisma, user.householdId, todayDate));
+    return (
+    <ActionForm action={createBudgetAction}>
+      <fieldset className="grid gap-2 border-0 p-0 [&_.field>label>span]:sr-only">
+        <legend className="mb-2 font-medium">{t("Period")}</legend>
+        <Field name="startsOn" label={t("Opening date")}>
+          <input name="startsOn" type="date" required defaultValue={today} />
+        </Field>
+        <p className="m-0 text-sm text-muted">{t("The closing date is set when you validate the budget.")}</p>
+      </fieldset>
+      <fieldset className="grid gap-2 border-0 p-0 [&_.field>label>span]:sr-only">
+        <legend className="mb-2 font-medium">{t("Income for this budget")}</legend>
+        {[...incomes, ...Array(2).fill({ label: "", amount: 0, categoryId: null })].map((i, k) => (
+          <div key={k} className="grid grid-cols-[minmax(0,1fr)_8rem] gap-2">
+            <input type="hidden" name="inc:cat" value={i.categoryId ?? ""} />
+            <Field name={`inc:label:${k}`} label={t("Income label")}>
+              <input name="inc:label" defaultValue={i.label} maxLength={100} placeholder={t("Other income")} autoComplete="off" />
+            </Field>
+            <Field name={`inc:amount:${k}`} label={`${t("Amount")} · ${i.label || t("other income")}`}>
+              <input name="inc:amount" inputMode="decimal" defaultValue={i.amount ? centsToInput(i.amount) : ""} placeholder="0.00" autoComplete="off" className="text-end tabular-nums" />
+            </Field>
+          </div>
+        ))}
+      </fieldset>
+      <button type="submit">{t("Open the budget")}</button>
+    </ActionForm>
+    );
+  };
+
+  if (!budget) {
     return (
       <>
         {header(<>{t(all.length ? "Open a new budget." : "No budget yet.")}</>, all.length > 0 && <Link href="/budget" className="button ghost">{t("Cancel")}</Link>)}
         <EmptyState
           className="card"
           title={t(all.length ? "New budget" : "Open your first budget")}
-          action={
-            <ActionForm action={createBudgetAction}>
-              <fieldset className="grid gap-2 border-0 p-0 [&_.field>span]:sr-only">
-                <legend className="mb-2 font-medium">{t("Period")}</legend>
-                <Field name="startsOn" label={t("Opening date")}>
-                  <input name="startsOn" type="date" required defaultValue={today} />
-                </Field>
-                <p className="m-0 text-sm text-muted">{t("The closing date is set when you validate the budget.")}</p>
-              </fieldset>
-              <fieldset className="grid gap-2 border-0 p-0 [&_.field>span]:sr-only">
-                <legend className="mb-2 font-medium">{t("Income for this budget")}</legend>
-                {[...incomes, ...Array(2).fill({ label: "", amount: 0, categoryId: null })].map((i, k) => (
-                  <div key={k} className="grid grid-cols-[minmax(0,1fr)_8rem] gap-2">
-                    <input type="hidden" name="inc:cat" value={i.categoryId ?? ""} />
-                    <Field name={`inc:label:${k}`} label={t("Income label")}>
-                      <input name="inc:label" defaultValue={i.label} maxLength={100} placeholder={t("Other income")} autoComplete="off" />
-                    </Field>
-                    <Field name={`inc:amount:${k}`} label={`${t("Amount")} · ${i.label || t("other income")}`}>
-                      <input name="inc:amount" inputMode="decimal" defaultValue={i.amount ? centsToInput(i.amount) : ""} placeholder="0.00" autoComplete="off" className="text-end tabular-nums" />
-                    </Field>
-                  </div>
-                ))}
-              </fieldset>
-              <button type="submit">{t("Open the budget")}</button>
-            </ActionForm>
-          }
+          action={await createForm()}
         >
           {t(user.household.budgetSource === "PREVIOUS"
             ? "It will carry over the last budget’s recurring lines (or, failing that, the category templates)."
@@ -178,7 +184,7 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
     const planned = opts.total ?? i.amount;
     const gap = income ? i.actual - planned : planned - i.actual;
     return (
-      <div key={i.id} className={`grid ${COLS} gap-y-1.5 border-t border-hairline py-2 [&_.field>span]:sr-only ${opts.child ? "ps-4 lg:ps-8" : ""} ${opts.parentExcluded || !i.included ? "opacity-60" : ""}`}>
+      <div key={i.id} className={`grid ${COLS} gap-y-1.5 border-t border-hairline py-2 [&_.field>label>span]:sr-only ${opts.child ? "ps-4 lg:ps-8" : ""} ${opts.parentExcluded || !i.included ? "opacity-60" : ""}`}>
         <input type="hidden" name="item" value={i.id} />
         <input type="hidden" name={`sig:${i.id}`} value={itemSignature(flags ? i : { ...i, shared: undefined, reserve: undefined })} />
         <label className="check" title={t("Include in the budget")}>
@@ -215,7 +221,7 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
           </span>
           <label className="check ms-auto lg:ms-0" title={t("Carry over to next budget")}>
             <input type="checkbox" name={`${p}recurring`} defaultChecked={i.recurring} disabled={!draft} />
-            <span aria-hidden className="text-xs text-muted">↻</span>
+            <Icon name="repeat" className="size-3.5 text-muted" />
             <span className="sr-only">{t("Carry over")} · {i.label}</span>
           </label>
           {draft ? (
@@ -255,7 +261,7 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
 
   /** Fields to add a line (`target` = type or parent line). */
   const adder = (target: string, text: string) => (
-    <div className="grid grid-cols-[minmax(0,1fr)_7rem] items-end gap-2 sm:grid-cols-[minmax(0,1fr)_9rem_auto] [&_.field>span]:sr-only">
+    <div className="grid grid-cols-[minmax(0,1fr)_7rem] items-end gap-2 sm:grid-cols-[minmax(0,1fr)_9rem_auto] [&_.field>label>span]:sr-only">
       <Field name={`new:${target}:label`} label={`${t("Label")} · ${text}`}>
         <input name={`new:${target}:label`} maxLength={100} placeholder={text} autoComplete="off" />
       </Field>
@@ -354,7 +360,7 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
 
       <Card className="mb-4">
         <SectionHeader title={t("Period")} subtitle={state === "closed" ? t("Closed. Move the closing date to reopen it.") : state === "upcoming" ? t("Not opened yet.") : t("Open: transactions dated within the period count here.")} />
-        <div className="flex flex-wrap items-end gap-3">
+        <div className="flex flex-wrap items-end gap-3 max-sm:flex-col max-sm:items-stretch [&>form]:max-sm:w-full [&_button]:max-sm:w-full">
           <ActionForm action={updateBudgetPeriodAction} className={ROW}>
             <input type="hidden" name="budgetId" value={budget.id} />
             <Field name="startsOn" label={t("Opening date")}>
@@ -419,6 +425,16 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
       </ActionForm>
       {list}
       {transfer}
+      {opening && (
+        <FormModal
+          key={crypto.randomUUID()}
+          title={t("New budget")}
+          subtitle={t(user.household.budgetSource === "PREVIOUS" ? "It will carry over the last budget’s recurring lines (or, failing that, the category templates)." : "It will start from the category templates.")}
+          closeHref={b ? `/budget?b=${encodeURIComponent(b)}` : "/budget"}
+        >
+          {await createForm()}
+        </FormModal>
+      )}
     </>
   );
 }

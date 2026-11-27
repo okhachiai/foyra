@@ -7,7 +7,7 @@ export async function LanguageSwitch({ className }: { className?: string }) {
   const { locale, t } = await getI18n();
   return (
     <form action={setLocaleAction} className={className}>
-      <div className="subnav" role="group" aria-label={t("Language")}>
+      <div className="subnav lang-switch" role="group" aria-label={t("Language")}>
         {LOCALES.map((l) => (
           <button key={l} type="submit" name="locale" value={l} lang={l} aria-pressed={l === locale} className={l === locale ? "secondary" : "ghost"}>
             {LOCALE_NAMES[l]}

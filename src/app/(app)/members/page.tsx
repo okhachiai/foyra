@@ -9,6 +9,7 @@ import { createMemberAction } from "@/app/actions";
 import { ActionForm, Field } from "@/app/form";
 import { SettingsNav } from "@/app/nav";
 import { getI18n } from "@/lib/i18n-server";
+import { PasswordInput } from "@/components/ui/password-input";
 
 export default async function MembersPage() {
   const admin = await requireAdmin();
@@ -49,7 +50,7 @@ export default async function MembersPage() {
           <ActionForm action={createMemberAction}>
             <Field name="name" label={t("First name")}><input name="name" required maxLength={100} /></Field>
             <Field name="email" label={t("Email")} hint={t("Sign-in identifier.")}><input name="email" type="email" required autoComplete="off" /></Field>
-            <Field name="password" label={t("Temporary password")} hint={t("8 characters minimum, to pass on to the member.")}><input name="password" type="password" required minLength={8} autoComplete="new-password" /></Field>
+            <Field name="password" label={t("Temporary password")} hint={t("8 characters minimum, to pass on to the member.")}><PasswordInput name="password" required minLength={8} autoComplete="new-password" /></Field>
             <Field name="role" label={t("Role")}>
               <select name="role" defaultValue="MEMBER">
                 <option value="MEMBER">{t("Member")}</option>

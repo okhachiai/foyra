@@ -163,14 +163,24 @@ function Segmented({ items, value, onChange, label }: { items: string[]; value: 
     if (b) setThumb({ x: b.offsetLeft, w: b.offsetWidth });
   }, [value, items]);
   return (
-    <div role="tablist" aria-label={label} className="ab-seg">
+    <div role="group" aria-label={label} className="ab-seg">
       <div className="ab-seg-thumb" style={{ width: thumb.w, transform: `translateX(${thumb.x - 2}px)` }} />
       {items.map((it, i) => (
-        <button key={it} ref={(el) => { refs.current[i] = el; }} role="tab" type="button" aria-selected={i === value} onClick={() => onChange(i)}>
+        <button key={it} ref={(el) => { refs.current[i] = el; }} type="button" aria-pressed={i === value} onClick={() => onChange(i)}>
           {it}
         </button>
       ))}
     </div>
+  );
+}
+
+/** Hidden data table: the keyboard and screen-reader twin of a pointer-only chart. aria-label, not <caption>, which escapes .sr-only's clip. */
+function DataTable({ label, head, rows }: { label: string; head: string[]; rows: string[][] }) {
+  return (
+    <table className="sr-only" aria-label={label}>
+      <thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead>
+      <tbody>{rows.map((r, k) => <tr key={k}>{r.map((c, i) => <td key={i}>{c}</td>)}</tr>)}</tbody>
+    </table>
   );
 }
 
@@ -227,6 +237,7 @@ function FlowsChart({ income, expense, months, tip }: { income: number[][]; expe
   };
 
   return (
+    <>
     <div ref={ref} className="ab-chart tall">
       {W > 0 && (
         <svg width={W} height={H} role="img" aria-label={t("Cumulative money in and out for {month}, compared with the two previous months", { month: months[0] })}>
@@ -258,6 +269,12 @@ function FlowsChart({ income, expense, months, tip }: { income: number[][]; expe
         </svg>
       )}
     </div>
+    <DataTable
+      label={t("Running total by day, {month}", { month: months[0] })}
+      head={[t("Day"), t("Money in"), t("Money out")]}
+      rows={income[0].map((v, i) => [String(i + 1), money(v), money(expense[0][i])])}
+    />
+    </>
   );
 }
 
@@ -348,6 +365,7 @@ function Radar({ values, year, tip }: { values: number[]; year: string; tip: Tip
   const hp = hover !== null ? point(values, hover) : null;
 
   return (
+    <>
     <div ref={ref} className="ab-radar" style={{ height: S || 300 }}>
       {S > 0 && (
         <svg width={S} height={S} role="img" aria-label={t("Spending by month, {year}", { year })}>
@@ -368,6 +386,8 @@ function Radar({ values, year, tip }: { values: number[]; year: string; tip: Tip
         </svg>
       )}
     </div>
+    <DataTable label={t("Spending by month, {year}", { year })} head={[t("Month"), t("Spending")]} rows={MONTHS.map((m, i) => [m, money(values[i])])} />
+    </>
   );
 }
 
@@ -556,13 +576,11 @@ export function CashFlow({ currency, data }: { currency: string; data: Dashboard
         <Segmented label={t("Period")} items={RANGES.map((r) => r[0])} value={range} onChange={setRange} />
       </div>
       <Bars labels={labels} income={income} expense={expense} net={net} tip={tip} />
-      {/* aria-label rather than <caption>: the caption escapes .sr-only's clip and showed over the title. */}
-      <table className="sr-only" aria-label={t("Income, spending and result per month")}>
-        <thead><tr><th>{t("Month")}</th><th>{t("Income")}</th><th>{t("Spending")}</th><th>{t("Result")}</th></tr></thead>
-        <tbody>
-          {labels.map((l, i) => <tr key={l + i}><td>{l}</td><td>{money(income[i])}</td><td>{money(expense[i])}</td><td>{money(net[i])}</td></tr>)}
-        </tbody>
-      </table>
+      <DataTable
+        label={t("Income, spending and result per month")}
+        head={[t("Month"), t("Income"), t("Spending"), t("Result")]}
+        rows={labels.map((l, i) => [l, money(income[i]), money(expense[i]), money(net[i])])}
+      />
       <dl className="cash-stats">
         <div><dt>{t("Average income")}</dt><dd className="ab-num">{money(avg(income))}</dd></div>
         <div><dt>{t("Average spending")}</dt><dd className="ab-num">{money(avg(expense))}</dd></div>
