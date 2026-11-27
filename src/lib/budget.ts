@@ -280,6 +280,8 @@ export async function createBudget(householdId: string, period: Period, incomes?
     return await prisma.$transaction(async (tx) => {
       // Verrou du foyer : deux ouvertures simultanées sont sérialisées (la contrainte SQL reste le filet).
       await tx.$queryRaw`SELECT "id" FROM "Household" WHERE "id" = ${householdId} FOR UPDATE`;
+      // Le budget ouvert à la date d'ouverture (ouvert avant elle, encore en cours) se clôt la veille ; ses opérations suivent leur date.
+      await tx.budget.updateMany({ where: { householdId, startsOn: { lt: period.start }, endsOn: { gte: period.start } }, data: { endsOn: addDays(period.start, -1) } });
       await checkPeriod(tx, householdId, period);
       let seeds = await budgetSeeds(tx, householdId, period.start);
       if (incomes) {

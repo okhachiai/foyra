@@ -208,7 +208,7 @@ describe("budget mensuel", () => {
     const nov1 = (await prisma.budget.findFirstOrThrow()).id;
     await createBudget(hh, { start: parseDay("2026-11-30")!, end: parseDay("2026-12-15")! }); // chevauche : novembre s'arrête la veille
     expect((await prisma.budget.findUniqueOrThrow({ where: { id: nov1 } })).endsOn).toEqual(parseDay("2026-11-29"));
-    await expect(createBudget(hh, { start: parseDay("2026-12-01")!, end: parseDay("2026-12-10")! })).rejects.toMatchObject({ field: "startsOn" }); // coupe le budget voisin en deux
+    await expect(createBudget(hh, { start: parseDay("2026-11-30")!, end: parseDay("2026-12-20")! })).rejects.toMatchObject({ field: "startsOn" }); // recouvre entièrement le budget voisin
     await expect(prisma.budget.create({ data: { householdId: hh, startsOn: parseDay("2026-11-10")!, endsOn: parseDay("2026-11-12")! } })).rejects.toThrow();
     await expect(createBudget(hh, { start: parseDay("2026-12-10")!, end: parseDay("2026-12-01")! })).rejects.toMatchObject({ field: "endsOn" });
     // Jours contigus et trous : permis.

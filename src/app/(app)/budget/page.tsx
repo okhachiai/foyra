@@ -348,34 +348,14 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
           {periodLabel(budget.period, intl)} · {t(draft ? "lines editable until validation" : "read-only lines")}
         </span>,
         <ActionForm action={budgetAction} className="inline">
-          <input type="hidden" name="budgetId" value={budget.id} />
-          {draft ? (
-            <button type="submit" name="op" value="status:VALIDATED">{t("Validate the budget")}</button>
-          ) : (
-            <button type="submit" name="op" value="status:DRAFT" className="secondary border-warn/40 text-warn">{t("Back to draft")}</button>
-          )}
+            <input type="hidden" name="budgetId" value={budget.id} />
+            {draft ? (
+              <button type="submit" name="op" value="status:VALIDATED">{t("Validate the budget")}</button>
+            ) : (
+              <button type="submit" name="op" value="status:DRAFT" className="secondary border-warn/40 text-warn">{t("Back to draft")}</button>
+            )}
         </ActionForm>,
       )}
-
-      <Card className="mb-4">
-        <SectionHeader title={t("Period")} subtitle={state === "closed" ? t("Closed. Move the closing date to reopen it.") : state === "upcoming" ? t("Not opened yet.") : t("Open: transactions dated within the period count here.")} />
-        <div className="flex flex-wrap items-end gap-3 max-sm:flex-col max-sm:items-stretch [&>form]:max-sm:w-full [&_button]:max-sm:w-full">
-          <ActionForm action={updateBudgetPeriodAction} className={ROW}>
-            <input type="hidden" name="budgetId" value={budget.id} />
-            <Field name="startsOn" label={t("Opening date")}>
-              <input name="startsOn" type="date" required defaultValue={formatDay(budget.period.start)} />
-            </Field>
-            <Field name="endsOn" label={t("Closing date")}>
-              <input name="endsOn" type="date" required defaultValue={formatDay(budget.period.end)} />
-            </Field>
-            <button type="submit" className="secondary">{t("Update the dates")}</button>
-          </ActionForm>
-          <ActionForm action={deleteBudgetAction} confirm={t("Delete this budget and its planned lines? Transactions are kept. This cannot be undone.")}>
-            <input type="hidden" name="budgetId" value={budget.id} />
-            <button type="submit" className="secondary border-neg/40 text-neg">{t("Delete the budget")}</button>
-          </ActionForm>
-        </div>
-      </Card>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label={t("Planned income")} value={round(totals.income)} />
@@ -422,6 +402,27 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
         {SECTIONS.map(section)}
         {draft && <button type="submit" name="op" value="save" className="self-start">{t("Save the budget")}</button>}
       </ActionForm>
+      <Card className="mt-6">
+        <SectionHeader title={t("Budget settings")} subtitle={t("The closing date is set when you validate the budget.")} />
+        <div className="grid gap-4 sm:grid-cols-2 sm:items-end">
+          {draft ? (
+            <ActionForm key={`${budget.id}${formatDay(budget.period.start)}`} action={updateBudgetPeriodAction} className={ROW}>
+              <input type="hidden" name="budgetId" value={budget.id} />
+              <input type="hidden" name="endsOn" value={formatDay(budget.period.end)} />
+              <Field name="startsOn" label={t("Opening date")}>
+                <input name="startsOn" type="date" required defaultValue={formatDay(budget.period.start)} />
+              </Field>
+              <button type="submit" className="secondary">{t("Change the opening date")}</button>
+            </ActionForm>
+          ) : (
+            <p className="m-0 text-sm text-muted">{t("Back to draft to change the opening date.")}</p>
+          )}
+          <ActionForm action={deleteBudgetAction} confirm={t("Delete this budget and its planned lines? Transactions are kept. This cannot be undone.")} className="sm:justify-self-end">
+            <input type="hidden" name="budgetId" value={budget.id} />
+            <button type="submit" className="secondary border-neg/40 text-neg">{t("Delete the budget")}</button>
+          </ActionForm>
+        </div>
+      </Card>
       {list}
       {transfer}
       {opening && (

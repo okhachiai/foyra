@@ -395,7 +395,7 @@ export async function createBudgetAction(_: FormState, fd: FormData): Promise<Fo
   // One date at creation: the closing date is set when the budget is validated (provisionally the end of the opening month).
   const start = parseDay(str(fd, "startsOn"));
   if (!start) return { fields: { startsOn: "Invalid date." } };
-  const period = monthPeriod(start);
+  const period = { start, end: monthPeriod(start).end }; // ouverture = date saisie (pas le 1er du mois)
   // Income entered at creation: rows `inc:label` / `inc:amount` / `inc:cat`; a row with neither label nor amount is ignored.
   const labels = fd.getAll("inc:label"), amounts = fd.getAll("inc:amount"), cats = fd.getAll("inc:cat");
   const incomes: IncomeLine[] = [];
@@ -415,9 +415,9 @@ export async function createBudgetAction(_: FormState, fd: FormData): Promise<Fo
 export async function updateBudgetPeriodAction(_: FormState, fd: FormData): Promise<FormState> {
   const user = await requireUser();
   const id = str(fd, "budgetId");
-  const errors: Errors = {};
-  const period = periodFields(fd, errors);
-  if (failed(errors)) return { fields: errors };
+  const start = parseDay(str(fd, "startsOn")), end = parseDay(str(fd, "endsOn"));
+  if (!start || !end) return { fields: { startsOn: "Invalid date." } };
+  const period = { start, end: end < start ? start : end }; // closing date not edited here: set at validation
   return (await run(() => setBudgetPeriod(user.householdId, id, period))) ?? done(`/budget?b=${encodeURIComponent(id)}`, "Budget dates updated.");
 }
 
