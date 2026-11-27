@@ -2,22 +2,23 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import type { CategoryKind } from "@prisma/client";
 import { requireUser } from "@/lib/auth";
-import { budgetSeeds, formatMonth, getBudget, groupOf, incomeLines, itemSignature, parseMonth, type Group } from "@/lib/budget";
+import { budgetPeriod, budgetSeeds, getBudgetById, groupOf, incomeLines, itemSignature, listBudgets, neighbours, pickBudget, type Group } from "@/lib/budget";
+import { containsDate, monthPeriod, periodState } from "@/lib/period";
 import { spendingPlan } from "@/lib/dashboard";
 import { configuredProviders } from "@/lib/llm";
 import { prisma } from "@/lib/db";
-import { monthLabel, todayIn } from "@/lib/ledger";
+import { formatDay, parseDay, periodLabel, todayIn } from "@/lib/ledger";
 import { getI18n } from "@/lib/i18n-server";
 import { centsToInput, formatCents, formatWhole } from "@/lib/money";
 import { Badge } from "@/components/ui/badge";
 import { Card, SectionHeader } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Icon } from "@/components/ui/icon";
-import { MonthNav } from "@/components/ui/month-nav";
+import { BudgetNav } from "@/components/ui/budget-nav";
 import { PageHeader } from "@/components/ui/page-header";
 import { ProgressBar } from "@/components/ui/progress";
 import { Stat } from "@/components/ui/stat";
-import { budgetAction, createBudgetAction, importBudgetAction, planAction } from "@/app/actions";
+import { budgetAction, createBudgetAction, deleteBudgetAction, importBudgetAction, planAction, updateBudgetPeriodAction } from "@/app/actions";
 import { ActionForm, Field } from "@/app/form";
 import { Fold, SubFold } from "./fold";
 
@@ -38,47 +39,71 @@ const COLS = "grid-cols-[1.5rem_minmax(0,1fr)_7rem] items-center gap-x-3 lg:grid
 /** One-line form: ActionForm's borderless <fieldset> carries the layout. */
 const ROW = "[&_fieldset]:m-0 [&_fieldset]:flex [&_fieldset]:min-w-0 [&_fieldset]:flex-wrap [&_fieldset]:items-center [&_fieldset]:gap-3 [&_fieldset]:border-0 [&_fieldset]:p-0";
 
-type Budget = NonNullable<Awaited<ReturnType<typeof getBudget>>>;
+type Budget = NonNullable<Awaited<ReturnType<typeof getBudgetById>>>;
+const STATE_BADGE = { upcoming: ["info", "Upcoming"], open: ["success", "Open"], closed: ["muted", "Closed"] } as const;
 type Line = Budget["tree"][number]["children"][number];
 
-export default async function BudgetPage({ searchParams }: { searchParams: Promise<{ m?: string; ok?: string }> }) {
+export default async function BudgetPage({ searchParams }: { searchParams: Promise<{ b?: string; new?: string; ok?: string }> }) {
   const user = await requireUser();
-  const { m, ok } = await searchParams;
+  const { b, ok, new: opening } = await searchParams;
   const { t, intl } = await getI18n();
   const today = todayIn(user.household.timezone);
-  const month = parseMonth(m) ?? parseMonth(today.slice(0, 7))!;
-  // Suggested date for entering actuals: today if the budget is the current month's, else the 1st of the month.
-  const entryDay = today.startsWith(formatMonth(month)) ? today : `${formatMonth(month)}-01`;
-  const budget = await getBudget(user.householdId, month);
+  const todayDate = parseDay(today)!;
+  const budget = opening ? null : await pickBudget(user.householdId, todayDate, b);
+  const all = await listBudgets(user.householdId);
+  const nav = budget && (await neighbours(user.householdId, budget));
   const money = (cents: number) => formatCents(cents, user.household.currency, intl);
-  const label = monthLabel(month, intl);
+  const period = budget?.period;
+  const state = period && periodState(period, todayDate);
+  // Suggested date for entering actuals: today if it falls in the budget's period, else its closing date (past budget) or opening date (future one).
+  const entryDay = !period || containsDate(period, todayDate) ? today : formatDay(todayDate > period.end ? period.end : period.start);
 
-  /** Header: title, status (subtitle), month export, month picker and budget actions. */
+  /** Header: title, status and period (subtitle), export, budget picker and budget actions. */
   const header = (subtitle: ReactNode, actions?: ReactNode) => (
     <PageHeader
       eyebrow={`Foyra / ${t("Budget")}`}
-      title={t("Monthly budget")}
+      title={t("Budget")}
       subtitle={subtitle}
       actions={
         <>
-          <a href={`/budget/export?m=${formatMonth(month)}`} download className="button ghost" aria-label={t("Export the month")}><Icon name="download" className="size-4" /><span className="max-sm:sr-only">{t("Export")}</span></a>
-          <MonthNav path="/budget" month={month} />
+          {budget && <a href={`/budget/export?b=${encodeURIComponent(budget.id)}`} download className="button ghost" aria-label={t("Export the budget")}><Icon name="download" className="size-4" /><span className="max-sm:sr-only">{t("Export")}</span></a>}
+          {budget && period && nav && <BudgetNav path="/budget" period={period} prev={nav.prev} next={nav.next} />}
+          {budget && <Link href="/budget?new=1" className="button secondary"><Icon name="plus" className="size-4" />{t("New budget")}</Link>}
           {actions}
         </>
       }
     />
   );
 
-  /** Import of an exported file (budget, transactions, payments): the file's month is replaced as is. ADMIN only (touches the catalogue). */
+  /** All budgets of the household, most recent first: period, state, link. */
+  const list = all.length > 0 && (
+    <Card className="mt-6">
+      <SectionHeader title={t("All budgets")} subtitle={t("Each budget runs from its opening date to its closing date; a new budget takes over the days of the budget before it.")} />
+      <ul className="m-0 grid list-none gap-1 p-0">
+        {all.map((x) => {
+          const p = budgetPeriod(x), [tone, text] = STATE_BADGE[periodState(p, todayDate)];
+          return (
+            <li key={x.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-hairline py-2 first:border-t-0">
+              <Link href={`/budget?b=${encodeURIComponent(x.id)}`} aria-current={x.id === budget?.id ? "page" : undefined} className="font-semibold">{periodLabel(p, intl)}</Link>
+              <Badge tone={tone} dot>{t(text)}</Badge>
+              {x.status === "VALIDATED" && <Badge tone="muted">{t("Validated")}</Badge>}
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
+  );
+
+  /** Import of an exported file (budget, transactions, payments): the file's budget period is replaced as is. ADMIN only (touches the catalogue). */
   const transfer = user.role === "ADMIN" && (
     <ActionForm
       action={importBudgetAction}
       className={`card mt-6 p-4 ${ROW}`}
-      confirm={t("Replace the budget and all transactions of the month contained in the file with those from the file?")}
+      confirm={t("Replace the budget and all transactions of the period contained in the file with those from the file?")}
     >
-      <span className="text-label font-semibold text-heading">{t("Import an exported month")}</span>
+      <span className="text-label font-semibold text-heading">{t("Import an exported budget")}</span>
       <label className="min-w-0 flex-1 basis-56">
-        <span className="sr-only">{t("Month file to import (.json)")}</span>
+        <span className="sr-only">{t("Budget file to import (.json)")}</span>
         <input type="file" name="file" accept=".json,application/json" required className="cursor-pointer py-2 text-sm text-muted file:me-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-raised file:px-3 file:py-1 file:text-sm file:text-heading" />
       </label>
       <button type="submit" className="secondary">{t("Import")}</button>
@@ -86,18 +111,24 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
   );
 
   if (!budget) {
-    const incomes = incomeLines(await budgetSeeds(prisma, user.householdId, month));
+    const incomes = incomeLines(await budgetSeeds(prisma, user.householdId, todayDate));
     return (
       <>
-        {header(<>{t("No budget for {month}.", { month: label })}</>)}
+        {header(<>{t(all.length ? "Open a new budget." : "No budget yet.")}</>, all.length > 0 && <Link href="/budget" className="button ghost">{t("Cancel")}</Link>)}
         <EmptyState
           className="card"
-          title={t("No budget for {month}", { month: label })}
+          title={t(all.length ? "New budget" : "Open your first budget")}
           action={
             <ActionForm action={createBudgetAction}>
-              <input type="hidden" name="month" value={formatMonth(month)} />
               <fieldset className="grid gap-2 border-0 p-0 [&_.field>span]:sr-only">
-                <legend className="mb-2 font-medium">{t("Income for {month}", { month: label })}</legend>
+                <legend className="mb-2 font-medium">{t("Period")}</legend>
+                <Field name="startsOn" label={t("Opening date")}>
+                  <input name="startsOn" type="date" required defaultValue={today} />
+                </Field>
+                <p className="m-0 text-sm text-muted">{t("The closing date is set when you validate the budget.")}</p>
+              </fieldset>
+              <fieldset className="grid gap-2 border-0 p-0 [&_.field>span]:sr-only">
+                <legend className="mb-2 font-medium">{t("Income for this budget")}</legend>
                 {[...incomes, ...Array(2).fill({ label: "", amount: 0, categoryId: null })].map((i, k) => (
                   <div key={k} className="grid grid-cols-[minmax(0,1fr)_8rem] gap-2">
                     <input type="hidden" name="inc:cat" value={i.categoryId ?? ""} />
@@ -110,7 +141,7 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
                   </div>
                 ))}
               </fieldset>
-              <button type="submit">{t("Create the budget for {month}", { month: label })}</button>
+              <button type="submit">{t("Open the budget")}</button>
             </ActionForm>
           }
         >
@@ -119,6 +150,7 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
             : "It will start from the category templates.")}{" "}
           {t("All planned amounts are entered here: they feed the dashboard, recurring charges and the split. The budget is a forecast: it creates no transactions.")}
         </EmptyState>
+        {list}
         {transfer}
       </>
     );
@@ -181,7 +213,7 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
           <span className={`tabular-nums lg:text-end ${!income && gap < 0 ? "font-semibold text-neg" : "text-muted"}`} title={t(income ? "Gap: actual − planned" : gap < 0 ? "Overspend: planned − actual" : "Remaining: planned − actual")}>
             <span className="sr-only">{t("Gap")} </span>{signed(gap)}
           </span>
-          <label className="check ms-auto lg:ms-0" title={t("Carry over to next month")}>
+          <label className="check ms-auto lg:ms-0" title={t("Carry over to next budget")}>
             <input type="checkbox" name={`${p}recurring`} defaultChecked={i.recurring} disabled={!draft} />
             <span aria-hidden className="text-xs text-muted">↻</span>
             <span className="sr-only">{t("Carry over")} · {i.label}</span>
@@ -306,10 +338,10 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
       {header(
         <span className="inline-flex flex-wrap items-center gap-2">
           <Badge dot tone={draft ? "warning" : "success"}>{t(draft ? "Draft" : "Validated")}</Badge>
-          {label.replace(/^./, (c) => c.toUpperCase())} · {t(draft ? "lines editable until validation" : "read-only lines")}
+          <Badge dot tone={STATE_BADGE[state!][0]}>{t(STATE_BADGE[state!][1])}</Badge>
+          {periodLabel(budget.period, intl)} · {t(draft ? "lines editable until validation" : "read-only lines")}
         </span>,
         <ActionForm action={budgetAction} className="inline">
-          <input type="hidden" name="month" value={formatMonth(month)} />
           <input type="hidden" name="budgetId" value={budget.id} />
           {draft ? (
             <button type="submit" name="op" value="status:VALIDATED">{t("Validate the budget")}</button>
@@ -319,6 +351,26 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
         </ActionForm>,
       )}
       {ok && <p role="status" className="alert success mb-4"><Icon name="shield" className="mt-0.5 size-4 shrink-0" />{t("Budget saved.")}</p>}
+
+      <Card className="mb-4">
+        <SectionHeader title={t("Period")} subtitle={state === "closed" ? t("Closed. Move the closing date to reopen it.") : state === "upcoming" ? t("Not opened yet.") : t("Open: transactions dated within the period count here.")} />
+        <div className="flex flex-wrap items-end gap-3">
+          <ActionForm action={updateBudgetPeriodAction} className={ROW}>
+            <input type="hidden" name="budgetId" value={budget.id} />
+            <Field name="startsOn" label={t("Opening date")}>
+              <input name="startsOn" type="date" required defaultValue={formatDay(budget.period.start)} />
+            </Field>
+            <Field name="endsOn" label={t("Closing date")}>
+              <input name="endsOn" type="date" required defaultValue={formatDay(budget.period.end)} />
+            </Field>
+            <button type="submit" className="secondary">{t("Update the dates")}</button>
+          </ActionForm>
+          <ActionForm action={deleteBudgetAction} confirm={t("Delete this budget and its planned lines? Transactions are kept. This cannot be undone.")}>
+            <input type="hidden" name="budgetId" value={budget.id} />
+            <button type="submit" className="secondary border-neg/40 text-neg">{t("Delete the budget")}</button>
+          </ActionForm>
+        </div>
+      </Card>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label={t("Planned income")} value={round(totals.income)} />
@@ -348,7 +400,7 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
 
       {draft && configuredProviders(user.household).length > 0 && (
         <ActionForm action={planAction} className={`card mt-4 p-4 ${ROW} [&_fieldset]:justify-between`} pendingNotice={t("The AI is preparing the allocation… this can take a few minutes with a local model.")}>
-          <input type="hidden" name="month" value={formatMonth(month)} />
+          <input type="hidden" name="budgetId" value={budget.id} />
           <p className="m-0 min-w-0 flex-1 basis-64 text-sm text-muted">
             {t("Income, fixed charges and savings entered? The AI allocates the remaining {amount} across variable expenses.", { amount: money(Math.max(totals.income - totals.fixed - totals.savings, 0)) })}
           </p>
@@ -361,11 +413,11 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
       <ActionForm action={budgetAction} key={crypto.randomUUID()} className="mt-4 [&>fieldset]:m-0 [&>fieldset]:flex [&>fieldset]:min-w-0 [&>fieldset]:flex-col [&>fieldset]:gap-4 [&>fieldset]:border-0 [&>fieldset]:p-0">
         {/* Default button (Enter key): save. */}
         {draft && <button type="submit" name="op" value="save" hidden tabIndex={-1} aria-hidden />}
-        <input type="hidden" name="month" value={formatMonth(month)} />
         <input type="hidden" name="budgetId" value={budget.id} />
         {SECTIONS.map(section)}
         {draft && <button type="submit" name="op" value="save" className="self-start">{t("Save the budget")}</button>}
       </ActionForm>
+      {list}
       {transfer}
     </>
   );

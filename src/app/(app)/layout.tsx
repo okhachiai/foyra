@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { getShell } from "@/lib/dashboard";
-import { monthLabel, parseDay, todayIn } from "@/lib/ledger";
+import { parseDay, periodLabel, todayIn } from "@/lib/ledger";
 import { formatCents } from "@/lib/money";
 import { getI18n } from "@/lib/i18n-server";
 import { logoutAction } from "@/app/actions";
@@ -14,7 +14,7 @@ import { ProgressBar } from "@/components/ui/progress";
 /** Shell of signed-in pages (route group (app)): sidebar + top bar. */
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
-  const { month, plan, due } = await getShell(user.householdId, parseDay(todayIn(user.household.timezone))!);
+  const { period, plan, due } = await getShell(user.householdId, parseDay(todayIn(user.household.timezone))!);
   const { t, intl } = await getI18n();
   const money = (cents: number) => formatCents(cents, user.household.currency, intl);
   // Most overspent line (most negative left), if any line is over.
@@ -35,21 +35,21 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </Link>
         <Nav due={due} />
 
-        {/* Current month's spending plan: same figures as the dashboard card. */}
-        <section className="side-check" aria-label={t("Monthly budget")}>
-          <p className="side-check-title"><Icon name="shield" className="size-4" />{t("Monthly budget")}</p>
+        {/* Spending plan of the budget open today: same figures as the dashboard card. */}
+        <section className="side-check" aria-label={t("Current budget")}>
+          <p className="side-check-title"><Icon name="shield" className="size-4" />{t("Current budget")}</p>
           {plan && plan.planned > 0 ? (
             <>
               <strong className={plan.left < 0 ? "neg" : undefined}>
                 {plan.left < 0 ? t("Over by {amount}", { amount: money(-plan.left) }) : t("{amount} left", { amount: money(plan.left) })}
               </strong>
               <ProgressBar value={plan.actual} max={plan.planned} label={t("Share of planned spent")} />
-              <small>{t("{pct}% of planned used", { pct: Math.round((plan.actual / plan.planned) * 100) })} · {monthLabel(month, intl)}</small>
+              <small>{t("{pct}% of planned used", { pct: Math.round((plan.actual / plan.planned) * 100) })} · {periodLabel(period, intl)}</small>
               {worst && <small className="neg">{worst.label}: {t("over by {amount}", { amount: money(-worst.left) })}</small>}
             </>
           ) : (
             <>
-              <small>{t("No spending budget for {month}.", { month: monthLabel(month, intl) })}</small>
+              <small>{t("No budget open today.")}</small>
               <Link href="/budget">{t("Prepare the budget")}</Link>
             </>
           )}

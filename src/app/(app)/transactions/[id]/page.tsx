@@ -24,7 +24,7 @@ export default async function EditTransactionPage({ params }: { params: Promise<
   return (
     <>
       <PageHeader
-        eyebrow={<Link href="/transactions" className="text-[inherit] no-underline hover:underline">Foyra / {tr("Transactions")}</Link>}
+        eyebrow={<Link href="/transactions" className="text-[inherit] no-underline hover:underline">{tr("Transactions")}</Link>}
         title={tr("Edit the transaction")}
         actions={<Link href="/transactions" className="button ghost"><Icon name="chevronLeft" className="size-4" />{tr("Transactions")}</Link>}
       />

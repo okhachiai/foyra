@@ -378,15 +378,13 @@ export function AnalyticsBento({ currency, data, aside }: { currency: string; da
   const { t } = useI18n();
   const tip = React.useRef<TipApi | null>(null);
   const [year, setYear] = React.useState(0);
-  const [shown, setShown] = React.useState(false);
-  React.useEffect(() => { const r = requestAnimationFrame(() => setShown(true)); return () => cancelAnimationFrame(r); }, []);
   const { flows, categories, seasons } = data;
   const Y = seasons[year];
   const net = flows.monthIncome - flows.monthExpense;
 
   return (
     <MoneyContext.Provider value={money}>
-      <div className={shown ? "ab-grid ab-shown" : "ab-grid"}>
+      <div className="ab-grid">
         <section className="ab-card w12" aria-label={t("Money in and out this month")}>
           <div className="ab-split">
             <div>

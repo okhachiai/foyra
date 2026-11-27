@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { addMonths } from "./amortization";
 import { prisma, type Db } from "./db";
+import { isCalendarMonth, type Period } from "./period";
 
 /** Erreur métier affichable (optionnellement rattachée à un champ du formulaire). */
 export class LedgerError extends Error {
@@ -131,3 +132,10 @@ export const formatDay = (d: Date) => d.toISOString().slice(0, 10);
 export const dateFmt = (opts: Intl.DateTimeFormatOptions, intl = "en-GB") => new Intl.DateTimeFormat(intl, { ...opts, timeZone: "UTC" });
 /** "November 2026". */
 export const monthLabel = (month: Date, intl = "en-GB") => dateFmt({ month: "long", year: "numeric" }, intl).format(month);
+
+/** Libellé d'une période de budget : « octobre 2026 » pour un mois civil complet, sinon « 25 oct. – 24 nov. 2026 ». */
+export function periodLabel(p: Period, intl = "en-GB") {
+  if (isCalendarMonth(p)) return monthLabel(p.start, intl);
+  const sameYear = p.start.getUTCFullYear() === p.end.getUTCFullYear();
+  return `${dateFmt({ day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) }, intl).format(p.start)} – ${dateFmt({ day: "numeric", month: "short", year: "numeric" }, intl).format(p.end)}`;
+}

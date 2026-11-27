@@ -1,3 +1,4 @@
+import { monthPeriod } from "./period";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMember, setupHousehold } from "./auth";
 import { addItem, createBudget, parseMonth, removeItem, saveItems, setBudgetStatus } from "./budget";
@@ -103,7 +104,7 @@ async function household(month = nov) {
   const admin = (await setupHousehold({ householdName: "Test", name: "Alice", email: "alice@test.fr", password: "password1" }))!;
   const hh = admin.householdId;
   const bob = { ...(await createMember(hh, { name: "Bob", email: "bob@test.fr", password: "password1", role: "MEMBER" }))!, householdId: hh };
-  const budget = await createBudget(hh, month);
+  const budget = await createBudget(hh, monthPeriod(month));
   await prisma.budgetItem.deleteMany({ where: { budgetId: budget.id } });
   const item = (kind: "INCOME" | "EXPENSE", label: string, amount: number, extra: { parentId?: string; reserve?: boolean } = {}) =>
     addItem(hh, budget.id, { kind, parentId: extra.parentId ?? null, label, amount, included: true, recurring: true, shared: true, reserve: extra.reserve ?? false });
@@ -124,7 +125,7 @@ const MONTHLY_OK = { verdict: "v", respected: [], mistakes: [], advice: [] };
 describe("rapport du jour", () => {
   it("sans budget du mois : rejet, rien de stocké", async () => {
     const { admin } = await household(oct);
-    await expect(generateReport(admin, "DAILY", today, "MANUAL", { provider: "CLAUDE" })).rejects.toThrow("No budget for this month.");
+    await expect(generateReport(admin, "DAILY", today, "MANUAL", { provider: "CLAUDE" })).rejects.toThrow("No budget for this period.");
     expect(llm).not.toHaveBeenCalled();
   });
 
@@ -143,7 +144,7 @@ describe("rapport du jour", () => {
     const r = await generateReport(admin, "DAILY", today, "MANUAL", { provider: "CLAUDE" });
     expect(r).toMatchObject({ kind: "DAILY", trigger: "MANUAL", userId: admin.id, output: DAILY_OK, error: null });
     const input = r.input as DailyInput;
-    expect(input).toMatchObject({ today: "2026-11-10", day: 10, daysInMonth: 30, uncategorized: { count: 1, amount: 700 } });
+    expect(input).toMatchObject({ today: "2026-11-10", day: 10, daysInPeriod: 30, uncategorized: { count: 1, amount: 700 } });
     expect(input.lines).toEqual([{ label: "Courses", planned: 30000, actual: 16500, expected: 10000, projected: 49500, perDay: 642, status: "fast" }]);
     expect(input.todayOps).toEqual([{ label: "Market", category: "Courses", amount: 2500, kind: "EXPENSE", paidBy: "Alice" }]);
     expect(input.upcoming).toEqual([{ name: "Rent", amount: 90000, due: "2026-11-25" }]);
@@ -189,7 +190,7 @@ describe("bilan du mois", () => {
 
     const r = await generateReport(admin, "MONTHLY", day("2026-11-01"), "MANUAL", { provider: "CLAUDE" });
     const input = r.input as MonthlyInput;
-    expect(input.month).toBe("2026-10");
+    expect(input).toMatchObject({ periodStart: "2026-10-01", periodEnd: "2026-10-31" });
     expect(input.lines).toEqual([
       { label: "Salaire", group: "income", planned: 300000, actual: 0, diff: -300000 },
       { label: "Courses", group: "variable", planned: 40000, actual: 45000, diff: 5000 },
@@ -215,10 +216,10 @@ describe("préparation du budget", () => {
     await spend(courses.categoryId, 1000, "2026-07-31"); // hors des 3 mois
     reply(lines([courses.id, 600], [cine.id, 50], [reserve.id, 850]));
 
-    const r = await generateReport(admin, "PLAN", today, "MANUAL", { provider: "CLAUDE", month: nov });
+    const r = await generateReport(admin, "PLAN", today, "MANUAL", { provider: "CLAUDE", budgetId: budget.id });
     expect(r).toMatchObject({ kind: "PLAN", budgetId: budget.id, error: null });
     const input = r.input as PlanInput;
-    expect(input).toMatchObject({ month: "2026-11", income: 300000, fixed: 150000, savings: 0, toDistribute: 150000 });
+    expect(input).toMatchObject({ periodStart: "2026-11-01", periodEnd: "2026-11-30", income: 300000, fixed: 150000, savings: 0, toDistribute: 150000 });
     expect(input.lines).toEqual([
       { id: courses.id, label: "Courses", planned: 0, history: [50000, 0, 48000], reserve: false },
       { id: cine.id, label: "Loisirs › Cinéma", planned: 0, history: [0, 2000, 0], reserve: false },
@@ -241,7 +242,7 @@ describe("préparation du budget", () => {
 
   it("rien à répartir, aucune ligne variable ou budget validé : rejet sans appel au LLM", async () => {
     const { admin, hh, budget, item, fixedCat } = await household();
-    const plan = () => generateReport(admin, "PLAN", today, "MANUAL", { provider: "CLAUDE", month: nov });
+    const plan = () => generateReport(admin, "PLAN", today, "MANUAL", { provider: "CLAUDE", budgetId: budget.id });
     await item("INCOME", "Salaire", 100000);
     await expect(plan()).rejects.toThrow("No variable expense line in this budget.");
     await item("EXPENSE", "Courses", 0);
@@ -257,9 +258,9 @@ describe("préparation du budget", () => {
 describe("rapports automatiques", () => {
   it("un seul par foyer, jour et type, sans auteur ; le 1er, bilan du mois écoulé en plus", async () => {
     const { admin, hh } = await household();
-    await createBudget(hh, oct);
+    await createBudget(hh, monthPeriod(oct));
     await prisma.household.updateMany({ data: { claudeApiKey: "k", aiAutomatic: true } });
-    llm.mockImplementation(async (_p, _c, req) => ({ model: "m1", text: JSON.stringify(req.system.includes("Review of the past month") ? MONTHLY_OK : DAILY_OK) }));
+    llm.mockImplementation(async (_p, _c, req) => ({ model: "m1", text: JSON.stringify(req.system.includes("Review of a budget period") ? MONTHLY_OK : DAILY_OK) }));
 
     const a = await generateReport(admin, "DAILY", today, "AUTO", { provider: "CLAUDE" });
     expect(a.userId).toBeNull();
@@ -274,7 +275,7 @@ describe("rapports automatiques", () => {
   it("l'échec d'un foyer n'empêche pas les autres", async () => {
     await household();
     const admin2 = (await setupHousehold({ householdName: "Autre", name: "Zoé", email: "zoe@test.fr", password: "password1" }, { force: true }))!;
-    await createBudget(admin2.householdId, nov);
+    await createBudget(admin2.householdId, monthPeriod(nov));
     await prisma.household.updateMany({ data: { claudeApiKey: "k", aiAutomatic: true } });
     let calls = 0;
     llm.mockImplementation(async () => {
@@ -349,12 +350,13 @@ describe("durable report queue", () => {
     expect(llm).not.toHaveBeenCalled();
   });
 
-  it("historical analysis uses the selected month and rejects future daily analysis", async () => {
-    const { admin, hh } = await household(oct);
+  it("historical analysis uses the selected budget and rejects future daily analysis", async () => {
+    const { admin, hh, budget } = await household(oct);
     await prisma.household.update({ where: { id: hh }, data: { claudeApiKey: "k" } });
-    const r = await requestReport(admin, "DAILY", today, "MANUAL", { month: oct });
+    const r = await requestReport(admin, "DAILY", today, "MANUAL", { budgetId: budget.id });
     expect((r.input as DailyInput).today).toBe("2026-10-31");
-    await expect(requestReport(admin, "DAILY", today, "MANUAL", { month: day("2026-12-01") })).rejects.toThrow("Future");
+    const future = await createBudget(hh, monthPeriod(parseMonth("2026-12")!));
+    await expect(requestReport(admin, "DAILY", today, "MANUAL", { budgetId: future.id })).rejects.toThrow("Future");
   });
 
   it("blocks applying a proposal after another member changes the income", async () => {
@@ -362,7 +364,7 @@ describe("durable report queue", () => {
     const income = await item("INCOME", "Salary", 100000);
     const groceries = await item("EXPENSE", "Groceries", 0);
     reply(lines([groceries.id, 1000]));
-    const r = await generateReport(admin, "PLAN", today, "MANUAL", { provider: "CLAUDE", month: nov });
+    const r = await generateReport(admin, "PLAN", today, "MANUAL", { provider: "CLAUDE", budgetId: budget.id });
     await saveItems(hh, budget.id, new Map([[income.id, { label: income.label, amount: 50000, included: true, recurring: true }]]));
     await expect(applyPlan(admin, r.id)).rejects.toThrow("budget changed");
     expect((await prisma.budgetItem.findUniqueOrThrow({ where: { id: groceries.id } })).amount).toBe(0);
@@ -374,7 +376,7 @@ describe("durable report queue", () => {
     const a = await item("EXPENSE", "Groceries", 0);
     const b = await item("EXPENSE", "Leisure", 0);
     reply(lines([a.id, 900], [b.id, 100]));
-    const r = await generateReport(admin, "PLAN", today, "MANUAL", { provider: "CLAUDE", month: nov });
+    const r = await generateReport(admin, "PLAN", today, "MANUAL", { provider: "CLAUDE", budgetId: budget.id });
     await expect(applyPlan(admin, r.id, new Map([[a.id, 90000], [b.id, 20000]]))).rejects.toThrow("exactly");
     await applyPlan(admin, r.id, new Map([[a.id, 80000], [b.id, 20000]]));
     expect((await prisma.budgetItem.findUniqueOrThrow({ where: { id: a.id } })).amount).toBe(80000);

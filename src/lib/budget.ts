@@ -1,7 +1,7 @@
-import type { BudgetStatus, CategoryKind } from "@prisma/client";
-import { addMonths } from "./amortization";
+import type { BudgetStatus, CategoryKind, Prisma } from "@prisma/client";
 import { prisma, type Db } from "./db";
 import { isCode, LedgerError, NotFoundError, parseDay } from "./ledger";
+import { addDays, periodRange, type Period } from "./period";
 
 /** « AAAA-MM » (années 2000–2099) → Date UTC du 1er du mois (colonne @db.Date), ou null si invalide. */
 export const parseMonth = (s: string | undefined) => (s && /^20\d{2}-(0[1-9]|1[0-2])$/.test(s) ? parseDay(`${s}-01`) : null);
@@ -126,22 +126,22 @@ export function envelopes(tree: (Node & { actual: number })[]): { lines: Envelop
 
 // --- Lecture ---
 
-/** Versé dans le mois sur les catégories d'épargne (et leurs sous-catégories), opérations communes et personnelles. */
-async function savedIn(householdId: string, month: Date, db: Db = prisma) {
+/** Versé dans la période sur les catégories d'épargne (et leurs sous-catégories), opérations communes et personnelles. */
+async function savedIn(householdId: string, period: Period, db: Db = prisma) {
   const r = await db.transaction.aggregate({
-    where: { householdId, occurredOn: { gte: month, lt: addMonths(month, 1) }, category: { OR: [{ savings: true }, { parent: { savings: true } }] } },
+    where: { householdId, occurredOn: periodRange(period), category: { OR: [{ savings: true }, { parent: { savings: true } }] } },
     _sum: { amount: true },
   });
   return r._sum.amount ?? 0;
 }
 
 /**
- * Réel du mois par groupe (voir groupOf) : toutes les opérations du foyer, budgétées ou non ; une sous-catégorie suit son parent,
+ * Réel de la période par groupe (voir groupOf) : toutes les opérations du foyer, budgétées ou non ; une sous-catégorie suit son parent,
  * sans catégorie : variable. Reste réel = revenus − charges fixes − charges variables − épargne enregistrées.
  */
-export async function actualTotals(householdId: string, month: Date) {
+export async function actualTotals(householdId: string, period: Period) {
   const [sums, categories] = await Promise.all([
-    prisma.transaction.groupBy({ by: ["kind", "categoryId"], where: { householdId, occurredOn: { gte: month, lt: addMonths(month, 1) } }, _sum: { amount: true } }),
+    prisma.transaction.groupBy({ by: ["kind", "categoryId"], where: { householdId, occurredOn: periodRange(period) }, _sum: { amount: true } }),
     prisma.category.findMany({ where: { householdId }, select: { id: true, fixed: true, savings: true, parent: { select: { fixed: true, savings: true } } } }),
   ]);
   const top = new Map(categories.map((c) => [c.id, c.parent ?? c]));
@@ -152,20 +152,20 @@ export async function actualTotals(householdId: string, month: Date) {
 
 const ITEM_ORDER = [{ sortOrder: "asc" as const }, { createdAt: "asc" as const }];
 
+const BUDGET_INCLUDE = { items: { orderBy: ITEM_ORDER, include: { category: { select: { fixed: true, savings: true } } } } } as const;
+export const budgetPeriod = (b: { startsOn: Date; endsOn: Date }): Period => ({ start: b.startsOn, end: b.endsOn });
+
 /**
- * Budget d'un mois (null s'il n'est pas encore créé : jamais créé implicitement), son arbre, ses totaux prévus,
- * et le réel par ligne (opérations du foyer rattachées à la catégorie d'origine).
+ * Budget chargé (null s'il n'existe pas : jamais créé implicitement), son arbre, ses totaux prévus,
+ * et le réel par ligne (opérations du foyer de sa période rattachées à la catégorie d'origine).
  * Dépense : seules les opérations communes ou personnelles selon la ligne principale ; revenu : toutes.
  */
-export async function getBudget(householdId: string, month: Date, db: Db = prisma) {
-  const budget = await db.budget.findUnique({
-    where: { householdId_month: { householdId, month } },
-    include: { items: { orderBy: ITEM_ORDER, include: { category: { select: { fixed: true, savings: true } } } } },
-  });
+async function withActuals(householdId: string, budget: Prisma.BudgetGetPayload<{ include: typeof BUDGET_INCLUDE }> | null, db: Db) {
   if (!budget) return null;
+  const period = budgetPeriod(budget);
   const sums = await db.transaction.groupBy({
     by: ["categoryId", "shared"],
-    where: { householdId, occurredOn: { gte: month, lt: addMonths(month, 1) } },
+    where: { householdId, occurredOn: periodRange(period) },
     _sum: { amount: true },
   });
   const sum = new Map(sums.map((s) => [`${s.categoryId}:${s.shared}`, s._sum.amount ?? 0]));
@@ -177,7 +177,43 @@ export async function getBudget(householdId: string, month: Date, db: Db = prism
     actual: actual(n, n) + n.children.reduce((s, c) => s + actual(c, n), 0),
     children: n.children.map((c) => ({ ...c, actual: actual(c, n) })),
   }));
-  return { ...budget, tree, totals: budgetTotals(budget.items, await savedIn(householdId, month, db)) };
+  return { ...budget, period, tree, totals: budgetTotals(budget.items, await savedIn(householdId, period, db)) };
+}
+
+export const getBudgetById = (householdId: string, id: string, db: Db = prisma) =>
+  db.budget.findFirst({ where: { id, householdId }, include: BUDGET_INCLUDE }).then((b) => withActuals(householdId, b, db));
+
+/** Budget dont la période contient `date` (au plus un : pas de chevauchement). */
+export const getBudgetOn = (householdId: string, date: Date, db: Db = prisma) =>
+  db.budget.findFirst({ where: { householdId, startsOn: { lte: date }, endsOn: { gte: date } }, include: BUDGET_INCLUDE }).then((b) => withActuals(householdId, b, db));
+
+/** Budgets du foyer, du plus récent au plus ancien (en-têtes seulement). */
+export const listBudgets = (householdId: string, db: Db = prisma) =>
+  db.budget.findMany({ where: { householdId }, orderBy: { startsOn: "desc" } });
+
+/**
+ * Budget à afficher : celui demandé (`id`), sinon celui qui contient `today`, sinon le plus récent déjà commencé,
+ * sinon le plus proche à venir ; null s'il n'existe aucun budget.
+ */
+export async function pickBudget(householdId: string, today: Date, id?: string, db: Db = prisma) {
+  if (id) {
+    const b = await getBudgetById(householdId, id, db);
+    if (b) return b;
+  }
+  const current = await getBudgetOn(householdId, today, db);
+  if (current) return current;
+  const near = (await db.budget.findFirst({ where: { householdId, endsOn: { lt: today } }, orderBy: { startsOn: "desc" }, select: { id: true } }))
+    ?? (await db.budget.findFirst({ where: { householdId }, orderBy: { startsOn: "asc" }, select: { id: true } }));
+  return near ? getBudgetById(householdId, near.id, db) : null;
+}
+
+/** Budgets voisins (précédent / suivant dans le temps) pour la navigation. */
+export async function neighbours(householdId: string, budget: { startsOn: Date }, db: Db = prisma) {
+  const [prev, next] = await Promise.all([
+    db.budget.findFirst({ where: { householdId, startsOn: { lt: budget.startsOn } }, orderBy: { startsOn: "desc" }, select: { id: true } }),
+    db.budget.findFirst({ where: { householdId, startsOn: { gt: budget.startsOn } }, orderBy: { startsOn: "asc" }, select: { id: true } }),
+  ]);
+  return { prev: prev?.id ?? null, next: next?.id ?? null };
 }
 
 // --- Écriture ---
@@ -192,11 +228,11 @@ async function insertSeeds(tx: Db, householdId: string, budgetId: string, seeds:
   }
 }
 
-/** Lignes de départ d'un nouveau budget selon le réglage du foyer : reprise du dernier budget antérieur, sinon modèles. */
-export async function budgetSeeds(db: Db, householdId: string, month: Date): Promise<Seed[]> {
+/** Lignes de départ d'un nouveau budget ouvert le `start` selon le réglage du foyer : reprise du dernier budget antérieur, sinon modèles. */
+export async function budgetSeeds(db: Db, householdId: string, start: Date): Promise<Seed[]> {
   const household = await db.household.findUniqueOrThrow({ where: { id: householdId } });
   if (household.budgetSource === "PREVIOUS") {
-    const previous = await db.budget.findFirst({ where: { householdId, month: { lt: month } }, orderBy: { month: "desc" }, include: { items: true } });
+    const previous = await db.budget.findFirst({ where: { householdId, startsOn: { lt: start } }, orderBy: { startsOn: "desc" }, include: { items: true } });
     if (previous) return carryOver(previous.items);
   }
   return fromTemplates(await db.category.findMany({ where: { householdId, parentId: null }, include: { children: true } }));
@@ -209,17 +245,43 @@ export const incomeLines = (seeds: Seed[]): IncomeLine[] =>
   seeds.filter((s) => s.kind === "INCOME" && s.included).flatMap((s) => (s.children.length ? s.children.filter((c) => c.included) : [s]))
     .map(({ label, amount, categoryId }) => ({ label, amount, categoryId }));
 
+const OVERLAP = "This period would swallow or split another budget: adjust the dates.";
+const PERIOD_ORDER = "The closing date must not be before the opening date.";
+
 /**
- * Création explicite du budget d'un mois selon le réglage du foyer : reprise des lignes récurrentes
+ * Période valide (fin ≥ début) dont les jours sont attribués au budget `except` (en création : aucun) : un budget voisin
+ * qui la chevauche est raccourci (fermeture avancée la veille, ou ouverture reculée au lendemain), de sorte que les
+ * opérations et revenus se répartissent entre les périodes. Un budget entièrement recouvert ou coupé en deux est refusé.
+ */
+export async function checkPeriod(tx: Db, householdId: string, period: Period, except?: string) {
+  if (period.end < period.start) throw new LedgerError(PERIOD_ORDER, "endsOn");
+  const others = await tx.budget.findMany({
+    where: { householdId, ...(except && { id: { not: except } }), startsOn: { lte: period.end }, endsOn: { gte: period.start } },
+    select: { id: true, startsOn: true, endsOn: true },
+  });
+  for (const o of others) {
+    if (o.startsOn < period.start && o.endsOn <= period.end) await tx.budget.update({ where: { id: o.id }, data: { endsOn: addDays(period.start, -1) } });
+    else if (o.startsOn >= period.start && o.endsOn > period.end) await tx.budget.update({ where: { id: o.id }, data: { startsOn: addDays(period.end, 1) } });
+    else throw new LedgerError(OVERLAP, "startsOn");
+  }
+}
+
+/** Chevauchement détecté par la contrainte SQL (deux créations simultanées) → même message lisible. */
+const overlapError = (e: unknown) => isCode(e, "P2010") || isCode(e, "P2004") || (e instanceof Error && /Budget_no_overlap/.test(e.message));
+
+/**
+ * Ouverture explicite d'un budget sur la période donnée, selon le réglage du foyer : reprise des lignes récurrentes
  * du dernier budget antérieur, sinon (ou à défaut de budget antérieur) modèles de catégories.
  * `incomes` : revenus saisis à la création, ils remplacent les lignes de revenu reprises (catégories hors foyer ignorées).
- * Déjà créé (double clic, autre membre) : renvoie l'existant.
+ * Un budget voisin qui chevauche la période est raccourci (voir `checkPeriod`).
  */
-export async function createBudget(householdId: string, month: Date, incomes?: IncomeLine[]) {
-  const existing = () => prisma.budget.findUniqueOrThrow({ where: { householdId_month: { householdId, month } } });
+export async function createBudget(householdId: string, period: Period, incomes?: IncomeLine[]) {
   try {
     return await prisma.$transaction(async (tx) => {
-      let seeds = await budgetSeeds(tx, householdId, month);
+      // Verrou du foyer : deux ouvertures simultanées sont sérialisées (la contrainte SQL reste le filet).
+      await tx.$queryRaw`SELECT "id" FROM "Household" WHERE "id" = ${householdId} FOR UPDATE`;
+      await checkPeriod(tx, householdId, period);
+      let seeds = await budgetSeeds(tx, householdId, period.start);
       if (incomes) {
         const own = new Set((await tx.category.findMany({ where: { householdId, kind: "INCOME" }, select: { id: true } })).map((c) => c.id));
         seeds = [
@@ -230,14 +292,62 @@ export async function createBudget(householdId: string, month: Date, incomes?: I
           ...seeds.filter((s) => s.kind !== "INCOME"),
         ];
       }
-      const budget = await tx.budget.create({ data: { householdId, month } });
+      const budget = await tx.budget.create({ data: { householdId, startsOn: period.start, endsOn: period.end } });
       await insertSeeds(tx, householdId, budget.id, seeds);
       return budget;
     });
   } catch (e) {
-    if (isCode(e, "P2002")) return existing();
+    if (overlapError(e)) throw new LedgerError(OVERLAP, "startsOn");
     throw e;
   }
+}
+
+/** Change les dates d'ouverture et de fermeture (le réel de la période suit : il est recalculé sur les nouvelles dates). */
+export async function setBudgetPeriod(householdId: string, budgetId: string, period: Period) {
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Household" WHERE "id" = ${householdId} FOR UPDATE`;
+      await lockBudget(tx, householdId, budgetId, false);
+      await checkPeriod(tx, householdId, period, budgetId);
+      await tx.budget.update({ where: { id: budgetId }, data: { startsOn: period.start, endsOn: period.end } });
+    });
+  } catch (e) {
+    if (overlapError(e)) throw new LedgerError(OVERLAP, "startsOn");
+    throw e;
+  }
+}
+
+/** Ferme le budget aujourd'hui : la fermeture passe à `today` (jamais avant l'ouverture, jamais repoussée). */
+export async function closeBudget(householdId: string, budgetId: string, today: Date) {
+  await prisma.$transaction(async (tx) => {
+    await lockBudget(tx, householdId, budgetId, false);
+    const b = await tx.budget.findFirstOrThrow({ where: { id: budgetId, householdId } });
+    const end = today < b.startsOn ? b.startsOn : today < b.endsOn ? today : b.endsOn;
+    await tx.budget.update({ where: { id: budgetId }, data: { endsOn: end } });
+  });
+}
+
+/** Supprime le budget et ses lignes ; les opérations (rattachées par date, pas par lien) sont conservées. */
+export async function deleteBudget(householdId: string, budgetId: string) {
+  await prisma.$transaction(async (tx) => {
+    await lockBudget(tx, householdId, budgetId, false);
+    await tx.budget.delete({ where: { id: budgetId } });
+  });
+}
+
+/**
+ * Valide le budget : la fermeture devient aujourd'hui (jamais avant l'ouverture). Si elle est repoussée, les budgets
+ * suivants qu'elle chevauche sont raccourcis (voir `checkPeriod`).
+ */
+export async function validateBudget(householdId: string, budgetId: string, today: Date) {
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "Household" WHERE "id" = ${householdId} FOR UPDATE`;
+    await lockBudget(tx, householdId, budgetId, false);
+    const b = await tx.budget.findFirstOrThrow({ where: { id: budgetId, householdId } });
+    const end = today < b.startsOn ? b.startsOn : today;
+    await checkPeriod(tx, householdId, { start: b.startsOn, end }, budgetId);
+    await tx.budget.update({ where: { id: budgetId }, data: { endsOn: end, status: "VALIDATED" } });
+  });
 }
 
 const VALIDATED = "This budget is validated: switch it back to draft to edit it.";

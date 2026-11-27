@@ -28,7 +28,7 @@ export default async function NewTransactionPage({ searchParams }: { searchParam
   return (
     <>
       <PageHeader
-        eyebrow={<Link href="/transactions" className="text-[inherit] no-underline hover:underline">Foyra / {t("Transactions")}</Link>}
+        eyebrow={<Link href="/transactions" className="text-[inherit] no-underline hover:underline">{t("Transactions")}</Link>}
         title={t("New transaction")}
         subtitle={t("An actual household expense or income.")}
         actions={<Link href={back === "budget" ? "/budget" : back === "dashboard" ? "/dashboard" : "/transactions"} className="button ghost"><Icon name="chevronLeft" className="size-4" />{t("Back")}</Link>}

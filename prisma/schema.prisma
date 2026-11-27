@@ -176,11 +176,16 @@ model Category {
   @@index([parentId])
 }
 
-// Budget prévisionnel d'un mois (au plus un par foyer et par mois). Ne crée jamais d'opération.
+// Budget prévisionnel d'une période [startsOn, endsOn] (dates incluses, ouverture et fermeture choisies par l'utilisateur).
+// Deux budgets d'un foyer ne se chevauchent jamais (contrainte SQL « Budget_no_overlap », écrite à la main dans la migration
+// 20261115000000_budget_periods : inexprimable en Prisma ; toute migration générée qui la supprime doit être corrigée à la main).
+// Ne crée jamais d'opération. `month` : ancienne clé mensuelle, conservée (nullable, plus lue ni écrite) jusqu'à la migration qui la supprime.
 model Budget {
   id          String       @id @default(cuid())
   householdId String
-  month       DateTime     @db.Date // 1er du mois (CHECK SQL)
+  month       DateTime?    @db.Date
+  startsOn    DateTime     @db.Date // ouverture
+  endsOn      DateTime     @db.Date // fermeture, >= startsOn (CHECK SQL)
   status      BudgetStatus @default(DRAFT)
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
@@ -189,7 +194,7 @@ model Budget {
   items     BudgetItem[]
   reports   Report[]
 
-  @@unique([householdId, month])
+  @@index([householdId, startsOn])
 }
 
 // Ligne d'un budget : copie indépendante (libellé, montant…) ; `categoryId` ne sert qu'à rapprocher le réel.

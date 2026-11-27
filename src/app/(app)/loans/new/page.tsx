@@ -14,7 +14,7 @@ export default async function NewLoanPage() {
   return (
     <>
       <PageHeader
-        eyebrow={<Link href="/loans" className="text-[inherit] no-underline hover:underline">Foyra / {t("Loans")}</Link>}
+        eyebrow={<Link href="/loans" className="text-[inherit] no-underline hover:underline">{t("Loans")}</Link>}
         title={t("New loan")}
         subtitle={t("The amortization schedule and payments are computed from these terms.")}
         actions={<Link href="/loans" className="button ghost"><Icon name="chevronLeft" className="size-4" />{t("Loans")}</Link>}

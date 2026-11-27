@@ -1,3 +1,4 @@
+import { monthPeriod } from "./period";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setupHousehold } from "./auth";
 import { createBudget, parseMonth } from "./budget";
@@ -16,7 +17,7 @@ const charge = async (over: Partial<ChargeInput> = {}) =>
   createCharge(hh, { active: true, name: "Rent", dueDay: 5, categoryId: await byName("Rent"), startMonth: nov, endMonth: null, shared: true, ...over });
 /** Budget du mois : lignes de dépense (libellé = nom de la récurrence) dans la catégorie Loyer. */
 const plan = async (lines: [string, number][], month = nov) => {
-  const b = await createBudget(hh, month);
+  const b = await createBudget(hh, monthPeriod(month));
   const categoryId = await byName("Rent");
   await prisma.budgetItem.deleteMany({ where: { budgetId: b.id } });
   await prisma.budgetItem.createMany({ data: lines.map(([label, amount]) => ({ householdId: hh, budgetId: b.id, kind: "EXPENSE" as const, label, amount, categoryId })) });

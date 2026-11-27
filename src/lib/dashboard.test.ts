@@ -1,3 +1,4 @@
+import { monthPeriod } from "./period";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setupHousehold } from "./auth";
 import { createBudget, parseMonth } from "./budget";
@@ -17,7 +18,7 @@ const charge = async (over: Partial<ChargeInput> = {}) =>
   createCharge(hh, { active: true, name: "Rent", dueDay: 5, categoryId: await byName("Rent"), startMonth: nov, endMonth: null, shared: true, ...over });
 /** Budget du mois : lignes de dépense (libellé = nom de la récurrence) dans la catégorie Loyer. */
 const plan = async (lines: [string, number][], month = nov) => {
-  const b = await createBudget(hh, month);
+  const b = await createBudget(hh, monthPeriod(month));
   const categoryId = await byName("Rent");
   await prisma.budgetItem.deleteMany({ where: { budgetId: b.id } });
   await prisma.budgetItem.createMany({ data: lines.map(([label, amount]) => ({ householdId: hh, budgetId: b.id, kind: "EXPENSE" as const, label, amount, categoryId })) });
@@ -71,7 +72,7 @@ describe("tableau de bord", () => {
     await spend("Fuel", 6000);
     await createEntry(hh, user, { paidById: user, kind: "EXPENSE", amount: 99900, occurredOn: day("2026-10-31"), note: null, categoryId: null });
     expect((await getDashboard(hh, today)).income).toBe(0); // sans budget : opération de revenu ignorée
-    await createBudget(hh, nov, [{ label: "Salaire", amount: 300000, categoryId: null }]);
+    await createBudget(hh, monthPeriod(nov), [{ label: "Salaire", amount: 300000, categoryId: null }]);
     const d = await getDashboard(hh, today);
     expect(d).toMatchObject({ income: 300000, expense: 10500, result: 289500, net: 250000 - 10500 });
     expect(d.recent.map((t) => `${t.kind}:${t.amount}`)).toEqual(["EXPENSE:6000", "EXPENSE:4500", "INCOME:250000", "EXPENSE:99900"]);
@@ -80,7 +81,7 @@ describe("tableau de bord", () => {
   it("Budget : rappel du prévu s'il existe, jamais créé par le tableau de bord", async () => {
     expect((await getDashboard(hh, today)).budget).toBeNull();
     expect(await prisma.budget.count()).toBe(0);
-    await createBudget(hh, nov);
+    await createBudget(hh, monthPeriod(nov));
     expect((await getDashboard(hh, today)).budget).toMatchObject({ status: "DRAFT", totals: { income: 0, expense: 0, remaining: 0 } });
   });
 
@@ -153,7 +154,7 @@ describe("barre latérale", () => {
   });
   it("avec budget : plan des lignes de dépense", async () => {
     await plan([["Rent", 90000]]);
-    // Ligne commune : seul le réel commun compte (logique de getBudget).
+    // Ligne commune : seul le réel commun compte (logique de getBudgetOn).
     await createEntry(hh, user, { paidById: user, kind: "EXPENSE", amount: 30000, occurredOn: day("2026-11-09"), note: null, categoryId: await byName("Rent"), shared: true });
     await spend("Rent", 5000);
     const s = await getShell(hh, today);

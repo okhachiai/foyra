@@ -1,3 +1,4 @@
+import { monthPeriod } from "./period";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createMember, setupHousehold } from "./auth";
 import { addItem, createBudget, parseMonth } from "./budget";
@@ -80,7 +81,7 @@ describe("getSplit", () => {
     await entry(bob.id, "INCOME", 200000, await cat("Salary 2"));
     await entry(ex.id, "EXPENSE", 9000, null, true);
     await prisma.user.update({ where: { id: ex.id }, data: { disabledAt: new Date() } });
-    const budget = await createBudget(hh, nov);
+    const budget = await createBudget(hh, monthPeriod(nov));
     await prisma.budgetItem.deleteMany({ where: { budgetId: budget.id } });
     const line = (amount: number, included: boolean, shared: boolean) =>
       addItem(hh, budget.id, { kind: "EXPENSE", parentId: null, label: "l", amount, included, recurring: false, shared, reserve: false });
@@ -90,7 +91,7 @@ describe("getSplit", () => {
     await line(30000, true, false);
     await line(9999, false, true);
 
-    const s = await getSplit(hh, nov);
+    const s = await getSplit(hh, monthPeriod(nov));
     expect(s.members.map((m) => m.userId)).toEqual([admin.id, bob.id]);
     expect(s.commonNet).toBe(95000 + 60000 - 20000);
     const [a, b] = s.members;

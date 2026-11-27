@@ -1,6 +1,6 @@
-import { addMonths } from "./amortization";
-import { getBudget } from "./budget";
+import { getBudgetOn } from "./budget";
 import { prisma } from "./db";
+import { periodRange, type Period } from "./period";
 
 /** Montants du mois par membre (id utilisateur → centimes). */
 type PerMember = Record<string, number>;
@@ -54,15 +54,15 @@ export function splitMonth(i: SplitInput): Split {
   };
 }
 
-/** Partage du mois du foyer : chaque opération est attribuée à son « payé par ». Recettes sans catégorie ignorées. */
-export async function getSplit(householdId: string, month: Date): Promise<Split> {
+/** Partage de la période du foyer : chaque opération est attribuée à son « payé par ». Recettes sans catégorie ignorées. */
+export async function getSplit(householdId: string, period: Period): Promise<Split> {
   const [members, rows, budget] = await Promise.all([
     prisma.user.findMany({ where: { householdId, disabledAt: null }, select: { id: true, name: true }, orderBy: { createdAt: "asc" } }),
     prisma.transaction.findMany({
-      where: { householdId, occurredOn: { gte: month, lt: addMonths(month, 1) } },
+      where: { householdId, occurredOn: periodRange(period) },
       select: { paidById: true, kind: true, amount: true, shared: true, categoryId: true },
     }),
-    getBudget(householdId, month),
+    getBudgetOn(householdId, period.start),
   ]);
   const add = (r: PerMember, id: string, n: number) => { r[id] = (r[id] ?? 0) + n; };
   const input: SplitInput = { members, income: {}, commonIncome: 0, plannedCommon: 0, paidCommon: {}, spentPersonal: {} };

@@ -1,7 +1,8 @@
+import { monthPeriod } from "./period";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setupHousehold } from "./auth";
 import {
-  actualTotals, addItem, budgetSeeds, budgetTotals, buildTree, envelopes, incomeLines, carryOver, createBudget, fromTemplates, getBudget, moveItem, parseMonth, removeItem, saveItems, setBudgetStatus, uncoveredFixedLines, type Item,
+  actualTotals, addItem, budgetSeeds, budgetTotals, buildTree, envelopes, incomeLines, carryOver, closeBudget, createBudget, deleteBudget, fromTemplates, validateBudget, getBudgetById, getBudgetOn, moveItem, neighbours, parseMonth, pickBudget, removeItem, saveItems, setBudgetPeriod, setBudgetStatus, uncoveredFixedLines, type Item,
 } from "./budget";
 import { updateCategory } from "./categories";
 import { prisma } from "./db";
@@ -169,19 +170,19 @@ describe("budget mensuel", () => {
     await op("EXPENSE", 1000, null);
     await op("EXPENSE", 50000, await savingsCategory(hh));
     await op("EXPENSE", 99900, null, "2026-10-31");
-    expect(await actualTotals(hh, nov)).toEqual({ income: 300000, fixed: 90000, variable: 5000, savings: 50000, expense: 145000, remaining: 155000 });
+    expect(await actualTotals(hh, monthPeriod(nov))).toEqual({ income: 300000, fixed: 90000, variable: 5000, savings: 50000, expense: 145000, remaining: 155000 });
   });
 
   it("Jamais créé implicitement ; création explicite depuis les modèles (aucun budget antérieur), montants à 0", async () => {
-    expect(await getBudget(hh, nov)).toBeNull();
-    const b = await createBudget(hh, nov);
-    const got = (await getBudget(hh, nov))!;
+    expect(await getBudgetOn(hh, nov)).toBeNull();
+    const b = await createBudget(hh, monthPeriod(nov));
+    const got = (await getBudgetOn(hh, nov))!;
     expect(got).toMatchObject({ id: b.id, status: "DRAFT", totals: { income: 0, expense: 0, remaining: 0 } });
     expect(got.tree.find((t) => t.label === "Bills")!.children.map((c) => c.label)).toEqual(["Electricity", "Gas", "Water", "Internet", "Phones"]);
   });
 
   it("Ligne ajoutée : rattachée à une catégorie (existante de même nom, sinon créée) pour suivre son réel", async () => {
-    const b = await createBudget(hh, nov);
+    const b = await createBudget(hh, monthPeriod(nov));
     const abos = await addItem(hh, b.id, { kind: "EXPENSE", parentId: null, label: "Subscriptions", amount: 0, included: true, recurring: true });
     const cookido = await addItem(hh, b.id, { kind: "EXPENSE", parentId: abos.id, label: "Cookido", amount: 600, included: true, recurring: true });
     const cat = await prisma.category.findUniqueOrThrow({ where: { id: cookido.categoryId! } });
@@ -194,27 +195,98 @@ describe("budget mensuel", () => {
   it("Income saisis à la création : remplacent les revenus proposés ; catégorie hors foyer ignorée", async () => {
     const proposed = incomeLines(await budgetSeeds(prisma, hh, nov));
     expect(proposed.length).toBeGreaterThan(0);
-    const b = await createBudget(hh, nov, [{ label: "Salaire", amount: 250000, categoryId: proposed[0].categoryId }, { label: "Prime", amount: 30000, categoryId: "étranger" }]);
+    const b = await createBudget(hh, monthPeriod(nov), [{ label: "Salaire", amount: 250000, categoryId: proposed[0].categoryId }, { label: "Prime", amount: 30000, categoryId: "étranger" }]);
     const inc = (await items(b.id)).filter((i) => i.kind === "INCOME").sort((x, y) => x.sortOrder - y.sortOrder);
     expect(inc.map((i) => [i.label, i.amount, i.categoryId])).toEqual([["Salaire", 250000, proposed[0].categoryId], ["Prime", 30000, null]]);
-    expect((await getBudget(hh, nov))!.totals.income).toBe(280000);
+    expect((await getBudgetOn(hh, nov))!.totals.income).toBe(280000);
   });
 
-  it("Un seul budget par mois : créations simultanées → un budget ; doublon refusé en base", async () => {
-    const [a, b] = await Promise.all([createBudget(hh, nov), createBudget(hh, nov)]);
-    expect(a.id).toBe(b.id);
+  it("Périodes : créations simultanées identiques → un seul budget ; un chevauchement raccourcit le voisin ; recouvrement total refusé (application et SQL)", async () => {
+    const results = await Promise.allSettled([createBudget(hh, monthPeriod(nov)), createBudget(hh, monthPeriod(nov))]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     expect(await prisma.budget.count()).toBe(1);
-    await expect(prisma.budget.create({ data: { householdId: hh, month: nov } })).rejects.toThrow();
+    const nov1 = (await prisma.budget.findFirstOrThrow()).id;
+    await createBudget(hh, { start: parseDay("2026-11-30")!, end: parseDay("2026-12-15")! }); // chevauche : novembre s'arrête la veille
+    expect((await prisma.budget.findUniqueOrThrow({ where: { id: nov1 } })).endsOn).toEqual(parseDay("2026-11-29"));
+    await expect(createBudget(hh, { start: parseDay("2026-12-01")!, end: parseDay("2026-12-10")! })).rejects.toMatchObject({ field: "startsOn" }); // coupe le budget voisin en deux
+    await expect(prisma.budget.create({ data: { householdId: hh, startsOn: parseDay("2026-11-10")!, endsOn: parseDay("2026-11-12")! } })).rejects.toThrow();
+    await expect(createBudget(hh, { start: parseDay("2026-12-10")!, end: parseDay("2026-12-01")! })).rejects.toMatchObject({ field: "endsOn" });
+    // Jours contigus et trous : permis.
+    await createBudget(hh, { start: parseDay("2026-12-16")!, end: parseDay("2026-12-31")! });
+    await createBudget(hh, { start: parseDay("2027-01-05")!, end: parseDay("2027-01-31")! });
+    expect(await prisma.budget.count()).toBe(4);
+  });
+
+  it("Budget par période : le réel suit les dates (bornes incluses), plusieurs mois possibles", async () => {
+    const cat = (await prisma.category.findFirstOrThrow({ where: { householdId: hh, name: "Market" } })).id;
+    const op = (d: string, amount: number) => createEntry(hh, user, { paidById: user, kind: "EXPENSE", amount, occurredOn: parseDay(d)!, note: null, categoryId: cat, shared: true });
+    const b = await createBudget(hh, { start: parseDay("2026-10-25")!, end: parseDay("2026-11-24")! });
+    for (const [d, a] of [["2026-10-24", 1], ["2026-10-25", 10], ["2026-11-10", 100], ["2026-11-24", 1000], ["2026-11-25", 10000]] as const) await op(d, a);
+    const got = (await getBudgetById(hh, b.id))!;
+    expect(got.period).toEqual({ start: parseDay("2026-10-25"), end: parseDay("2026-11-24") });
+    expect(got.tree.flatMap((n) => [n, ...n.children]).find((l) => l.label === "Market")!.actual).toBe(1110);
+    expect((await actualTotals(hh, got.period)).variable).toBe(1110);
+    expect((await getBudgetOn(hh, parseDay("2026-11-24")!))!.id).toBe(b.id);
+    expect(await getBudgetOn(hh, parseDay("2026-11-25")!)).toBeNull();
+  });
+
+  it("Fermer : la fermeture passe à aujourd'hui (jamais avant l'ouverture, jamais repoussée) ; modifier les dates raccourcit le voisin chevauché", async () => {
+    const b = await createBudget(hh, monthPeriod(nov));
+    await closeBudget(hh, b.id, parseDay("2026-11-12")!);
+    expect((await prisma.budget.findUniqueOrThrow({ where: { id: b.id } })).endsOn).toEqual(parseDay("2026-11-12"));
+    await closeBudget(hh, b.id, parseDay("2026-11-20")!); // pas repoussée
+    expect((await prisma.budget.findUniqueOrThrow({ where: { id: b.id } })).endsOn).toEqual(parseDay("2026-11-12"));
+    await closeBudget(hh, b.id, parseDay("2026-10-01")!); // pas avant l'ouverture
+    expect((await prisma.budget.findUniqueOrThrow({ where: { id: b.id } })).endsOn).toEqual(parseDay("2026-11-01"));
+    const next = await createBudget(hh, { start: parseDay("2026-12-01")!, end: parseDay("2026-12-31")! });
+    await expect(setBudgetPeriod(hh, b.id, { start: parseDay("2026-10-01")!, end: parseDay("2027-02-01")! })).rejects.toMatchObject({ field: "startsOn" }); // recouvre tout décembre
+    await setBudgetPeriod(hh, b.id, { start: parseDay("2026-11-01")!, end: parseDay("2026-12-05")! });
+    expect((await prisma.budget.findUniqueOrThrow({ where: { id: next.id } })).startsOn).toEqual(parseDay("2026-12-06"));
+    await setBudgetPeriod(hh, b.id, { start: parseDay("2026-11-01")!, end: parseDay("2026-11-30")! }); // rouvrir
+    await setBudgetPeriod(hh, next.id, { start: parseDay("2026-12-01")!, end: parseDay("2027-01-15")! });
+    expect((await getBudgetOn(hh, parseDay("2027-01-10")!))!.id).toBe(next.id);
+  });
+
+  it("Valider : la fermeture devient aujourd'hui (jamais avant l'ouverture), le budget est validé ; repousser raccourcit le suivant", async () => {
+    const b = await createBudget(hh, monthPeriod(nov));
+    const next = await createBudget(hh, { start: parseDay("2026-12-01")!, end: parseDay("2026-12-31")! });
+    await validateBudget(hh, b.id, parseDay("2026-12-10")!);
+    const got = await prisma.budget.findUniqueOrThrow({ where: { id: b.id } });
+    expect([got.status, got.endsOn]).toEqual(["VALIDATED", parseDay("2026-12-10")]);
+    expect((await prisma.budget.findUniqueOrThrow({ where: { id: next.id } })).startsOn).toEqual(parseDay("2026-12-11"));
+    await validateBudget(hh, b.id, parseDay("2026-10-01")!);
+    expect((await prisma.budget.findUniqueOrThrow({ where: { id: b.id } })).endsOn).toEqual(parseDay("2026-11-01"));
+  });
+
+  it("Suppression : le budget et ses lignes partent, les opérations restent", async () => {
+    const cat = (await prisma.category.findFirstOrThrow({ where: { householdId: hh, name: "Market" } })).id;
+    const b = await createBudget(hh, monthPeriod(nov));
+    await createEntry(hh, user, { paidById: user, kind: "EXPENSE", amount: 500, occurredOn: parseDay("2026-11-10")!, note: null, categoryId: cat, shared: true });
+    await deleteBudget(hh, b.id);
+    expect(await prisma.budget.count()).toBe(0);
+    expect(await prisma.budgetItem.count()).toBe(0);
+    expect(await prisma.transaction.count({ where: { householdId: hh } })).toBe(1);
+  });
+
+  it("pickBudget : demandé, sinon celui d'aujourd'hui, sinon le dernier terminé, sinon le premier à venir ; voisins dans le temps", async () => {
+    expect(await pickBudget(hh, parseDay("2026-11-10")!)).toBeNull();
+    const o = await createBudget(hh, monthPeriod(oct)), n = await createBudget(hh, monthPeriod(nov));
+    expect((await pickBudget(hh, parseDay("2026-11-10")!))!.id).toBe(n.id);
+    expect((await pickBudget(hh, parseDay("2026-11-10")!, o.id))!.id).toBe(o.id);
+    expect((await pickBudget(hh, parseDay("2026-12-20")!))!.id).toBe(n.id); // dernier terminé
+    expect((await pickBudget(hh, parseDay("2026-09-01")!))!.id).toBe(o.id); // premier à venir
+    expect(await neighbours(hh, n)).toEqual({ prev: o.id, next: null });
+    expect(await neighbours(hh, o)).toEqual({ prev: null, next: n.id });
   });
 
   it("Reprise du précédent : lignes récurrentes et leurs valeurs, nouveaux identifiants ; non récurrentes absentes", async () => {
-    const o = await createBudget(hh, oct);
+    const o = await createBudget(hh, monthPeriod(oct));
     const loyer = await find(o.id, "Rent");
     const marche = await find(o.id, "Market");
     await saveItems(hh, o.id, new Map([[loyer.id, fields(loyer, { amount: 95000 })], [marche.id, fields(marche, { amount: 20000, recurring: false })]]));
     await addItem(hh, o.id, { kind: "EXPENSE", parentId: null, label: "Vacances", amount: 50000, included: true, recurring: false });
 
-    const nv = await createBudget(hh, nov);
+    const nv = await createBudget(hh, monthPeriod(nov));
     const next = await items(nv.id);
     expect(next.find((i) => i.label === "Rent")!.amount).toBe(95000);
     expect(next.some((i) => i.label === "Market" || i.label === "Vacances")).toBe(false);
@@ -226,10 +298,10 @@ describe("budget mensuel", () => {
   });
 
   it("Historique indépendant : modifier novembre ou le catalogue ne change pas octobre", async () => {
-    const o = await createBudget(hh, oct);
+    const o = await createBudget(hh, monthPeriod(oct));
     const octLoyer = await find(o.id, "Rent");
     await saveItems(hh, o.id, new Map([[octLoyer.id, fields(octLoyer, { amount: 90000 })]]));
-    const nv = await createBudget(hh, nov);
+    const nv = await createBudget(hh, monthPeriod(nov));
     const novLoyer = await find(nv.id, "Rent");
     await saveItems(hh, nv.id, new Map([[novLoyer.id, fields(novLoyer, { amount: 99000, label: "Rent révisé" })]]));
     await updateCategory(hh, octLoyer.categoryId!, { name: "Rent renommé", enabled: false, recurring: false, isTemplate: true, sortOrder: 1 });
@@ -238,15 +310,15 @@ describe("budget mensuel", () => {
   });
 
   it("Réglage « modèles » : ignore le budget précédent, montants à 0 (saisis dans le budget)", async () => {
-    const o = await createBudget(hh, oct);
+    const o = await createBudget(hh, monthPeriod(oct));
     const loyer = await find(o.id, "Rent");
     await saveItems(hh, o.id, new Map([[loyer.id, fields(loyer, { amount: 95000 })]]));
     await prisma.household.update({ where: { id: hh }, data: { budgetSource: "TEMPLATES" } });
-    expect((await find((await createBudget(hh, nov)).id, "Rent")).amount).toBe(0);
+    expect((await find((await createBudget(hh, monthPeriod(nov))).id, "Rent")).amount).toBe(0);
   });
 
   it("Sous-ligne : type du parent, montant direct du parent remis à 0 ; pas de 3e niveau (application et SQL)", async () => {
-    const b = await createBudget(hh, nov);
+    const b = await createBudget(hh, monthPeriod(nov));
     const divers = await find(b.id, "Miscellaneous and unexpected");
     await saveItems(hh, b.id, new Map([[divers.id, fields(divers, { amount: 7000 })]]));
     const sub = await addItem(hh, b.id, { kind: "INCOME", parentId: divers.id, label: "Cadeaux", amount: 2500, included: true, recurring: true });
@@ -254,7 +326,7 @@ describe("budget mensuel", () => {
     expect((await prisma.budgetItem.findUniqueOrThrow({ where: { id: divers.id } })).amount).toBe(0);
     // Montant d'un parent : ignoré à l'enregistrement (total calculé).
     await saveItems(hh, b.id, new Map([[divers.id, fields(divers, { amount: 4000 })]]));
-    expect((await getBudget(hh, nov))!.tree.find((t) => t.id === divers.id)!.total).toBe(2500);
+    expect((await getBudgetOn(hh, nov))!.tree.find((t) => t.id === divers.id)!.total).toBe(2500);
     await expect(addItem(hh, b.id, { kind: "EXPENSE", parentId: sub.id, label: "Trop profond", amount: 0, included: true, recurring: true }))
       .rejects.toMatchObject({ field: "parentId" });
     await expect(prisma.budgetItem.create({ data: { householdId: hh, budgetId: b.id, parentId: sub.id, kind: "EXPENSE", label: "SQL" } })).rejects.toThrow();
@@ -263,10 +335,10 @@ describe("budget mensuel", () => {
   });
 
   it("Ajout en dernier ; ↑/↓ échange avec la voisine, sans dépasser les bords", async () => {
-    const b = await createBudget(hh, nov);
+    const b = await createBudget(hh, monthPeriod(nov));
     const divers = await find(b.id, "Miscellaneous and unexpected");
     for (const label of ["A", "B", "C"]) await addItem(hh, b.id, { kind: "EXPENSE", parentId: divers.id, label, amount: 0, included: true, recurring: true });
-    const order = async () => (await getBudget(hh, nov))!.tree.find((t) => t.id === divers.id)!.children.map((c) => c.label);
+    const order = async () => (await getBudgetOn(hh, nov))!.tree.find((t) => t.id === divers.id)!.children.map((c) => c.label);
     expect(await order()).toEqual(["A", "B", "C"]);
     const c = await find(b.id, "C");
     await moveItem(hh, b.id, c.id, "up");
@@ -279,9 +351,9 @@ describe("budget mensuel", () => {
   });
 
   it("↑/↓ d'une ligne principale de dépense reste dans son groupe (charges fixes / variables)", async () => {
-    const b = await createBudget(hh, nov);
+    const b = await createBudget(hh, monthPeriod(nov));
     const group = async (fixed: boolean) =>
-      (await getBudget(hh, nov))!.tree.filter((t) => t.kind === "EXPENSE" && !!t.category?.fixed === fixed).map((t) => t.label);
+      (await getBudgetOn(hh, nov))!.tree.filter((t) => t.kind === "EXPENSE" && !!t.category?.fixed === fixed).map((t) => t.label);
     const [first, second] = await group(false);
     const ecole = await find(b.id, first);
     await moveItem(hh, b.id, ecole.id, "up"); // déjà en tête des variables : rien ne bouge
@@ -292,14 +364,14 @@ describe("budget mensuel", () => {
   });
 
   it("Retirer une ligne principale retire sa branche", async () => {
-    const b = await createBudget(hh, nov);
+    const b = await createBudget(hh, monthPeriod(nov));
     const factures = await find(b.id, "Bills");
     await removeItem(hh, b.id, factures.id);
     expect((await items(b.id)).some((i) => i.label === "Electricity")).toBe(false);
   });
 
   it("Validé : lignes figées ; retour en brouillon : modifiables", async () => {
-    const b = await createBudget(hh, nov);
+    const b = await createBudget(hh, monthPeriod(nov));
     const loyer = await find(b.id, "Rent");
     await setBudgetStatus(hh, b.id, "VALIDATED");
     await expect(saveItems(hh, b.id, new Map([[loyer.id, fields(loyer, { amount: 1 })]]))).rejects.toBeInstanceOf(LedgerError);
@@ -310,13 +382,13 @@ describe("budget mensuel", () => {
   });
 
   it("Le budget ne crée aucune opération ; le réel vient des opérations", async () => {
-    const b = await createBudget(hh, nov);
+    const b = await createBudget(hh, monthPeriod(nov));
     const marche = await find(b.id, "Market");
     await saveItems(hh, b.id, new Map([[marche.id, fields(marche, { amount: 40000 })]]));
     await setBudgetStatus(hh, b.id, "VALIDATED");
     expect(await prisma.transaction.count()).toBe(0);
     await createEntry(hh, user, { paidById: user, shared: true, kind: "EXPENSE", amount: 1250, occurredOn: parseDay("2026-11-03")!, note: null, categoryId: marche.categoryId });
-    const tree = (await getBudget(hh, nov))!.tree;
+    const tree = (await getBudgetOn(hh, nov))!.tree;
     const alimentation = tree.find((t) => t.label === "Food")!;
     expect(alimentation.children.find((c) => c.label === "Market")!.actual).toBe(1250);
     expect(alimentation.actual).toBe(1250);
@@ -324,7 +396,7 @@ describe("budget mensuel", () => {
 
   it("réel : courses perso ne débordent pas l'enveloppe commune ; revenu perso compté sur la ligne de revenu", async () => {
     const incomeCat = (await prisma.category.findFirst({ where: { householdId: hh, kind: "INCOME" } }))!.id;
-    const b = await createBudget(hh, nov, [{ label: "Salaire", amount: 250000, categoryId: incomeCat }]);
+    const b = await createBudget(hh, monthPeriod(nov), [{ label: "Salaire", amount: 250000, categoryId: incomeCat }]);
     const marche = await find(b.id, "Market");
     const day = parseDay("2026-11-03")!;
     const entry = (shared: boolean, kind: "INCOME" | "EXPENSE", amount: number, categoryId: string | null) =>
@@ -333,18 +405,18 @@ describe("budget mensuel", () => {
     await entry(false, "EXPENSE", 500, marche.categoryId);
     await entry(false, "INCOME", 200000, incomeCat);
     await entry(true, "INCOME", 3000, incomeCat);
-    const tree = (await getBudget(hh, nov))!.tree;
+    const tree = (await getBudgetOn(hh, nov))!.tree;
     const alimentation = tree.find((t) => t.label === "Food")!;
     expect(alimentation.children.find((c) => c.label === "Market")!.actual).toBe(1000);
     expect(alimentation.actual).toBe(1000);
     expect(tree.find((t) => t.label === "Salaire")!.actual).toBe(203000);
     // Ligne personnelle : seules les dépenses personnelles.
     await saveItems(hh, b.id, new Map([[alimentation.id, { ...fields(alimentation), shared: false }]]));
-    expect((await getBudget(hh, nov))!.tree.find((t) => t.id === alimentation.id)!.actual).toBe(500);
+    expect((await getBudgetOn(hh, nov))!.tree.find((t) => t.id === alimentation.id)!.actual).toBe(500);
   });
 
   it("Réserve unique par budget ; sous-lignes alignées sur le parent (commun, jamais réserve)", async () => {
-    const b = await createBudget(hh, nov);
+    const b = await createBudget(hh, monthPeriod(nov));
     const divers = await find(b.id, "Miscellaneous and unexpected");
     const factures = await find(b.id, "Bills");
     const cadeaux = { kind: "EXPENSE" as const, parentId: divers.id, label: "Cadeaux", amount: 0, included: true, recurring: true, shared: false };
@@ -368,16 +440,16 @@ describe("budget mensuel", () => {
   });
 
   it("Isolation : un autre foyer ne lit ni ne modifie ce budget", async () => {
-    const b = await createBudget(hh, nov);
+    const b = await createBudget(hh, monthPeriod(nov));
     const loyer = await find(b.id, "Rent");
     const other = (await setupHousehold({ householdName: "Autre", name: "B", email: "b@test.fr", password: "password1" }, { force: true }))!.householdId;
-    expect(await getBudget(other, nov)).toBeNull();
+    expect(await getBudgetOn(other, nov)).toBeNull();
     await expect(saveItems(other, b.id, new Map([[loyer.id, fields(loyer, { amount: 1 })]]))).rejects.toBeInstanceOf(NotFoundError);
     await expect(removeItem(other, b.id, loyer.id)).rejects.toBeInstanceOf(NotFoundError);
     await expect(setBudgetStatus(other, b.id, "VALIDATED")).rejects.toBeInstanceOf(NotFoundError);
     await expect(addItem(other, b.id, { kind: "EXPENSE", parentId: null, label: "X", amount: 0, included: true, recurring: true })).rejects.toBeInstanceOf(NotFoundError);
     // Lignes d'un autre budget glissées dans la requête : ignorées.
-    const ob = await createBudget(other, nov);
+    const ob = await createBudget(other, monthPeriod(nov));
     await saveItems(other, ob.id, new Map([[loyer.id, fields(loyer, { amount: 1 })]]));
     expect((await find(b.id, "Rent")).amount).toBe(0);
   });

@@ -1,10 +1,10 @@
 import Link from "next/link";
 import type { ReportKind, ReportTrigger } from "@prisma/client";
 import { requireUser } from "@/lib/auth";
-import { getBudget } from "@/lib/budget";
+import { getBudgetById } from "@/lib/budget";
 import { configuredProviders, PROVIDER_LABELS } from "@/lib/llm";
 import { formatCents } from "@/lib/money";
-import { dateFmt, monthLabel } from "@/lib/ledger";
+import { dateFmt, monthLabel, parseDay, periodLabel } from "@/lib/ledger";
 import { getI18n } from "@/lib/i18n-server";
 import type { T } from "@/lib/i18n";
 import { getReport, listReports, planMatches, type DailyInput, type DailyOutput, type MonthlyInput, type MonthlyOutput, type Pace, type PlanInput, type PlanOutput } from "@/lib/report";
@@ -167,11 +167,15 @@ function Summary({ title, text, label }: { title: string; text: string; label: s
   );
 }
 
+/** Period of a stored report input: new reports carry their dates, older (monthly budgets) a `month`. */
+const inputPeriod = (i: { periodStart?: string; periodEnd?: string; month?: string }, intl: string) =>
+  i.periodStart && i.periodEnd ? periodLabel({ start: parseDay(i.periodStart)!, end: parseDay(i.periodEnd)! }, intl) : monthLabel(new Date(`${i.month}-01`), intl);
+
 /** Daily report: the app's figures at report time, the LLM's texts. */
 function Daily({ input, output, money, t }: { input: DailyInput; output: DailyOutput } & Ctx) {
   return (
     <>
-      <Summary label={t("Summary")} title={t("Where the month stands · day {day} of {days}", { day: input.day, days: input.daysInMonth })} text={output.summary} />
+      <Summary label={t("Summary")} title={t("Where the budget stands · day {day} of {days}", { day: input.day, days: input.daysInPeriod ?? input.daysInMonth })} text={output.summary} />
       <div className="stat-group">
         <Stat label={t("Variable expenses")} value={money(input.actual.variable)} note={t("planned {amount}", { amount: money(input.planned.variable) })} />
         <Stat label={t("Actual remainder")} value={money(input.actual.remaining)} tone={input.actual.remaining < 0 ? "neg" : undefined} note={t("planned {amount}", { amount: money(input.planned.remaining) })} />
@@ -239,18 +243,18 @@ function Daily({ input, output, money, t }: { input: DailyInput; output: DailyOu
   );
 }
 
-/** Month review: planned on the 1st vs actual. */
+/** Budget period review: planned vs actual. */
 function Monthly({ input, output, money, t, intl }: { input: MonthlyInput; output: MonthlyOutput } & Ctx) {
   return (
     <>
-      <Summary label={t("Summary")} title={t("Review of {month}", { month: monthLabel(new Date(`${input.month}-01`), intl) })} text={output.verdict} />
+      <Summary label={t("Summary")} title={t("Review of {month}", { month: inputPeriod(input, intl) })} text={output.verdict} />
       <div className="stat-group">
         <Stat label={t("Actual remainder")} value={money(input.actual.remaining)} tone={input.actual.remaining < input.planned.remaining ? "neg" : "pos"} note={t("planned {amount}", { amount: money(input.planned.remaining) })} />
         <Stat label={t("Savings achieved")} value={money(input.actual.savings)} tone={input.actual.savings < input.planned.savings ? "neg" : "pos"} note={t("planned {amount}", { amount: money(input.planned.savings) })} />
         <Stat label={t("Off budget")} value={money(input.offBudget)} note={t("Expenses without a budget line")} />
       </div>
       <Points title={t("Gaps to understand")} items={output.mistakes} kind="alert" />
-      <Points title={t("Recommendations for next month")} items={output.advice} kind="advice" />
+      <Points title={t("Recommendations for the next budget")} items={output.advice} kind="advice" />
       <Points title={t("Points kept")} items={output.respected} kind="done" />
 
       <Card variant="table">
@@ -292,7 +296,7 @@ function Monthly({ input, output, money, t, intl }: { input: MonthlyInput; outpu
 async function Plan({ reportId, householdId, budgetId, applied, appliedAmounts, input, output, money, t, intl }: {
   reportId: string; householdId: string; budgetId: string; applied: boolean; appliedAmounts: Record<string, number> | null; input: PlanInput; output: PlanOutput;
 } & Ctx) {
-  const budget = await getBudget(householdId, new Date(`${input.month}-01T00:00:00Z`));
+  const budget = await getBudgetById(householdId, budgetId);
   const locked = applied ? t("This allocation has already been applied.") : !planMatches(input, budget) ? t("The budget changed since this proposal. Generate a new allocation.") : budget?.id !== budgetId ? t("Budget not found.") : budget.status === "VALIDATED" ? t("Switch the budget back to draft to apply.") : null;
   const shown = applied && appliedAmounts ? { ...output, lines: output.lines.map((l) => ({ ...l, amount: appliedAmounts[l.budgetItemId] ?? l.amount, reason: appliedAmounts[l.budgetItemId] !== l.amount ? t("Adjusted by you") : l.reason })) } : output;
   return (
@@ -304,8 +308,8 @@ async function Plan({ reportId, householdId, budgetId, applied, appliedAmounts, 
         <Stat label={t("To allocate")} value={money(input.toDistribute)} tone="pos" note={t("Income − fixed − savings")} />
       </div>
       <Card>
-        <SectionHeader title={`${t("Proposed allocation")} · ${monthLabel(new Date(`${input.month}-01`), intl)}`} subtitle={t("Review and adjust each amount before applying. The total must match the available amount.")} />
-        {locked && !applied && <Link href={`/budget?m=${input.month}`}>{t("Generate a new allocation")}</Link>}
+        <SectionHeader title={`${t("Proposed allocation")} · ${inputPeriod(input, intl)}`} subtitle={t("Review and adjust each amount before applying. The total must match the available amount.")} />
+        {locked && !applied && <Link href={`/budget?b=${encodeURIComponent(budgetId)}`}>{t("Generate a new allocation")}</Link>}
         <AllocationEditor key={`${reportId}:${applied}`} reportId={reportId} input={input} output={shown} locked={locked} />
         {applied && <ActionForm action={undoPlanAction} confirm={t("Restore the amounts from before this allocation?")}><input type="hidden" name="reportId" value={reportId} /><button type="submit" className="secondary">{t("Undo allocation")}</button></ActionForm>}
       </Card>

@@ -1,31 +1,31 @@
-import { addMonths } from "./amortization";
-import { getBudget, groupOf, type Node } from "./budget";
+import { getBudgetOn, groupOf, type Node } from "./budget";
 import { chargeStatus } from "./calendar";
-import { listMonthCharges } from "./charges";
+import { listMonthCharges, listPeriodCharges } from "./charges";
+import { addDays, monthPeriod, periodRange, type Period } from "./period";
 import { prisma } from "./db";
 import { dateFmt } from "./ledger";
 import { bigintToCents } from "./money";
 
 /**
- * Tableau de bord de `month` (par défaut le mois de `today`, jour du foyer) : revenus saisis dans le budget du mois, dépenses
- * enregistrées, résultat, net des opérations du mois (recettes − dépenses réelles), dernières opérations jusqu'à la fin du mois,
+ * Tableau de bord d'une période (par défaut le mois civil de `today`, jour du foyer) : revenus saisis dans le budget de la période,
+ * dépenses enregistrées, résultat, net des opérations de la période (recettes − dépenses réelles), dernières opérations jusqu'à sa fin,
  * dépenses récurrentes encore à payer (retard jugé par rapport à `today`), et rappel du budget prévu s'il existe.
  */
-export async function getDashboard(householdId: string, today: Date, month = addMonths(today, 0)) {
+export async function getDashboard(householdId: string, today: Date, period: Period = monthPeriod(today)) {
   const [sums, recent, charges, budget] = await Promise.all([
     prisma.transaction.groupBy({
       by: ["kind"],
-      where: { householdId, occurredOn: { gte: month, lt: addMonths(month, 1) } },
+      where: { householdId, occurredOn: periodRange(period) },
       _sum: { amount: true },
     }),
     prisma.transaction.findMany({
-      where: { householdId, occurredOn: { lt: addMonths(month, 1) } },
+      where: { householdId, occurredOn: { lt: addDays(period.end, 1) } },
       orderBy: [{ occurredOn: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       take: 8,
       include: { paidBy: { select: { name: true } }, category: { select: { name: true, parent: { select: { name: true } } } } },
     }),
-    listMonthCharges(householdId, month),
-    getBudget(householdId, month),
+    listPeriodCharges(householdId, period),
+    getBudgetOn(householdId, period.start),
   ]);
   const sum = (kind: "INCOME" | "EXPENSE") => sums.find((s) => s.kind === kind)?._sum.amount ?? 0;
   const income = budget?.totals.income ?? 0, expense = sum("EXPENSE");
@@ -34,7 +34,7 @@ export async function getDashboard(householdId: string, today: Date, month = add
   const late = unpaid.filter((c) => c.status === "late");
 
   return {
-    month,
+    period,
     income,
     expense,
     result: income - expense,
@@ -167,12 +167,13 @@ export function spendingPlan(tree: (Node & { actual: number })[]) {
   return { lines, planned, actual, left: planned - actual };
 }
 
-/** Barre latérale : plan de dépenses du mois de `today` (null sans budget) et nombre d'échéances non payées. */
+/** Barre latérale : plan de dépenses du budget ouvert à `today` (null sans budget) et nombre d'échéances non payées de sa période. */
 export async function getShell(householdId: string, today: Date) {
-  const month = addMonths(today, 0);
-  const [budget, charges] = await Promise.all([getBudget(householdId, month), listMonthCharges(householdId, month)]);
+  const budget = await getBudgetOn(householdId, today);
+  const period = budget?.period ?? monthPeriod(today);
+  const charges = budget ? await listPeriodCharges(householdId, period) : await listMonthCharges(householdId, period.start);
   return {
-    month,
+    period,
     plan: budget && spendingPlan(budget.tree),
     due: charges.filter((c) => !c.payment).length,
   };

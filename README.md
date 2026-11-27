@@ -4,9 +4,9 @@
 
 # Foyra
 
-**Self-hosted, private monthly budgeting for your household.**
+**Self-hosted, private budgeting for your household.**
 
-Plan the month's budget, track what actually happens and split shared expenses fairly,<br>
+Plan a budget, track what actually happens and split shared expenses fairly,<br>
 without ever connecting a bank account.
 
 [![Next.js 15](https://img.shields.io/badge/Next.js-15-000000?logo=nextdotjs&logoColor=white)](https://nextjs.org)
@@ -32,7 +32,7 @@ Most budgeting apps want access to your bank accounts and store your data with a
 
 - **Your data stays with you**: one Docker instance, one PostgreSQL database, no required external service.
 - **Built for a household, not an individual**: multiple members, shared expenses and a split proportional to income.
-- **Planned vs. actual**: plan the month, record what happens, compare.
+- **Planned vs. actual**: plan a budget period, record what happens, compare.
 - **Secure by default**: distroless non-root image, Argon2 passwords, server-side sessions, no public sign-up.
 
 > The interface is in English by default; French and Arabic (right-to-left) can be chosen in **Settings → General** or on the sign-in page. Amounts are in euros, and the default time zone is Europe/Paris.
@@ -54,7 +54,7 @@ Most budgeting apps want access to your bank accounts and store your data with a
 
 ## Features
 
-- **Monthly budget**: one budget per month, draft or approved, carried over from the previous month or from templates.
+- **Budgets with an opening and a closing date**: you open a budget on a date of your choice and close it on another (a calendar month, a pay cycle, a trip…), draft or approved, carried over from the previous budget or from templates.
 - **Actual income and expenses** entered by hand: no bank connection, no data sent to a third party.
 - **Recurring bills and loans**, with due items to mark as "paid" or "received".
 - **Fair split** of shared expenses, proportional to each member's income.
@@ -229,7 +229,7 @@ A report (today's expenses, budget allocation, schedule, advice) is generated on
 
 **Budget proposals** must cover every line and match the exact available amount. Foyra never silently reallocates an invalid proposal. Generated numeric text uses references resolved from the report input. This prevents unsupported numeric literals but does not guarantee that all qualitative advice is correct. Review the proposal, adjust its amounts if needed, then confirm. Applying checks the budget snapshot in a transaction; outdated proposals are rejected. Undo is available only while the budget still matches the applied allocation. Old proposals without a snapshot must be regenerated.
 
-**Automatic reports** require opt-in under **Settings → AI**, where the administrator chooses the language. The `cron` service calls `POST /api/reports/daily` with `Authorization: Bearer $CRON_TOKEN` at the `REPORT_CRON` time. Each call queues the daily report and, on the 1st of the month, the review of the previous month (planned vs. actual). At most one automatic report per household, day and type. Logs: `docker compose logs cron`.
+**Automatic reports** require opt-in under **Settings → AI**, where the administrator chooses the language. The `cron` service calls `POST /api/reports/daily` with `Authorization: Bearer $CRON_TOKEN` at the `REPORT_CRON` time. Each call queues the daily report and, the day after a budget closes, the review of that budget period (planned vs. actual). At most one automatic report per household, day and type. Logs: `docker compose logs cron`.
 
 ## Development
 
@@ -290,9 +290,9 @@ Requirements: key-based SSH access, access to the GHCR image from the server (ru
 
 - **Members**: the admin changes roles and deactivates / reactivates accounts (never deletes them). A deactivated account loses its sessions but its transactions are kept. The household always keeps at least one active admin. Any member manages budgets, transactions, recurring items and loans; categories, members and settings are admin-only.
 - **Amounts** are stored as integer cents, always > 0 (`CHECK` constraint); the direction comes from the type.
-- **No bank accounts**: each transaction has a "paid / received by" field and a "shared" checkbox. The month's net (income − expenses) is computed, never stored.
+- **No bank accounts**: each transaction has a "paid / received by" field and a "shared" checkbox. The net (income − expenses) of a period is computed, never stored.
 - **Split**: planned shared expenses minus shared income, divided in proportion to personal income.
-- **Monthly budget**: at most one per month, created explicitly. Lines are copied, so editing the catalog never changes an existing budget. A parent line with sub-lines equals the sum of its sub-lines. The budget never creates transactions.
+- **Budget**: a period from an opening date to a closing date (both included), opened explicitly. Two budgets of a household never overlap (SQL constraint), so a transaction belongs to at most one budget: the one whose period contains its date. Gaps between budgets are allowed. Closing a budget sets its closing date to today; moving the closing date later reopens it. Existing monthly budgets were migrated to their full calendar month, with no data change. Lines are copied, so editing the catalog never changes an existing budget. A parent line with sub-lines equals the sum of its sub-lines. The budget never creates transactions.
 - **Recurring items**: due dates are indicative; only the "mark as paid / received" action records the transaction.
 - **Transactions**: one idempotency key per form (a double click does not create a duplicate).
 

@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-27T19:00:00.000Z",
+  "title": "Design System: Foyra",
+  "extensions": {
+    "colorMeta": {
+      "accent": { "role": "primary", "displayName": "Ledger Green", "canonical": "#147d69", "tonalRamp": ["#06241e", "#0a3d33", "#0f5547", "#147d69", "#3fa58f", "#7cc7b3", "#b9e0d4", "#e4f4ee"] },
+      "accent-tint": { "role": "primary", "displayName": "Mint Tint", "canonical": "#dcefe7", "tonalRamp": ["#0f6655", "#2f8a76", "#5aa996", "#86c4b3", "#b2dccf", "#dcefe7", "#ebf6f1", "#f6fbf9"] },
+      "hero-forest": { "role": "primary", "displayName": "Forest Hero", "canonical": "#234a46", "tonalRamp": ["#0e1f1d", "#16302d", "#1d3e3a", "#234a46", "#3d6a65", "#6a928c", "#a3bfba", "#d6e4e1"] },
+      "expense": { "role": "secondary", "displayName": "Terracotta", "canonical": "#db7559", "tonalRamp": ["#3a1a12", "#6b2f20", "#a84a35", "#db7559", "#e69a84", "#efbba9", "#f6d8ce", "#fbede8"] },
+      "warning": { "role": "tertiary", "displayName": "Ochre", "canonical": "#d5b35c", "tonalRamp": ["#2f2406", "#59440c", "#85620f", "#b08a2c", "#d5b35c", "#e3ca88", "#efdfb5", "#f8f1dd"] },
+      "info": { "role": "tertiary", "displayName": "Slate Blue", "canonical": "#6d99b2", "tonalRamp": ["#14262f", "#23404f", "#3a6680", "#5584a0", "#6d99b2", "#99b9cb", "#c4d8e3", "#e6f0f5"] },
+      "ivory-ground": { "role": "neutral", "displayName": "Ivory Ground", "canonical": "#f5f7f3", "tonalRamp": ["#263f40", "#536562", "#7d8c88", "#a9b5b1", "#cfd8d3", "#e3e9e4", "#f0f3ef", "#f5f7f3"] },
+      "heading": { "role": "neutral", "displayName": "Deep Teal Ink", "canonical": "#263f40", "tonalRamp": ["#0e1a1a", "#172828", "#263f40", "#2f4747", "#536562", "#7d8c88", "#a9b5b1", "#e3e9e4"] }
+    },
+    "typographyMeta": {
+      "title": { "displayName": "Title", "purpose": "Page h1." },
+      "section": { "displayName": "Section", "purpose": "Card and section headings." },
+      "kpi": { "displayName": "KPI", "purpose": "Headline money figures." },
+      "body": { "displayName": "Body", "purpose": "Default text." },
+      "label": { "displayName": "Label", "purpose": "Field labels, notes, breadcrumbs." },
+      "micro": { "displayName": "Micro", "purpose": "Uppercase table headers and group titles." }
+    },
+    "shadows": [
+      { "name": "card-rest", "value": "0 1px 2px rgba(38,63,64,0.04), 0 1px 3px rgba(38,63,64,0.03)", "purpose": "Barely visible lift on cards at rest." },
+      { "name": "pop", "value": "0 12px 32px -12px rgba(38,63,64,0.22)", "purpose": "Dialogs, tooltips and floating menus only." }
+    ],
+    "motion": [
+      { "name": "ease-out-expo-ish", "value": "cubic-bezier(.2, .9, .25, 1)", "purpose": "Chart card entrance, progress fill, dialog open, tab thumb." },
+      { "name": "state-fast", "value": "0.15s", "purpose": "Hover and color transitions." }
+    ],
+    "breakpoints": [
+      { "name": "phone-wide", "value": "640px" },
+      { "name": "shell", "value": "768px" },
+      { "name": "dash-4col", "value": "1280px" },
+      { "name": "dash-split", "value": "1536px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Main action of a form or page.",
+      "html": "<button class=\"ds-btn-primary\">Add a transaction</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 8px 18px; font: 600 15px/1.5 Urbanist, system-ui, sans-serif; color: #fff; background: #147d69; border: 1px solid #147d69; border-radius: 10px; cursor: pointer; transition: background-color .15s, transform .12s; } .ds-btn-primary:hover { background: #106a59; border-color: #106a59; } .ds-btn-primary:active { transform: scale(.98); } .ds-btn-primary:focus-visible { outline: 2px solid #147d69; outline-offset: 2px; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Alternative or cancel action.",
+      "html": "<button class=\"ds-btn-secondary\">Cancel</button>",
+      "css": ".ds-btn-secondary { min-height: 44px; padding: 8px 18px; font: 600 15px/1.5 Urbanist, system-ui, sans-serif; color: #263f40; background: #fff; border: 1px solid #e3e9e4; border-radius: 10px; cursor: pointer; transition: background-color .15s; } .ds-btn-secondary:hover { background: #f0f3ef; } .ds-btn-secondary:focus-visible { outline: 2px solid #147d69; outline-offset: 2px; }"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Labelled input, 16px to avoid iOS zoom.",
+      "html": "<label class=\"ds-field\"><span>Amount</span><input class=\"ds-input\" value=\"84,50\"></label>",
+      "css": ".ds-field { display: flex; flex-direction: column; gap: 6px; } .ds-field span { font: 600 13px/1.4 Urbanist, system-ui, sans-serif; color: #263f40; } .ds-input { width: 100%; min-height: 44px; padding: 10px 14px; font: 500 16px Urbanist, system-ui, sans-serif; color: #263f40; background: #fff; border: 1px solid #e3e9e4; border-radius: 10px; transition: border-color .15s, box-shadow .15s; } .ds-input:hover { border-color: #c9d1cc; } .ds-input:focus { outline: none; border-color: #147d69; box-shadow: 0 0 0 3px rgba(20,125,105,.25); }"
+    },
+    {
+      "name": "Sidebar Nav Item",
+      "kind": "nav",
+      "refersTo": "nav-item-active",
+      "description": "Sidebar row; active state is Mint Tint with Ledger Ink text.",
+      "html": "<nav class=\"ds-nav\"><a href=\"#\">Budget</a><a href=\"#\" aria-current=\"page\">Dashboard</a></nav>",
+      "css": ".ds-nav { display: flex; flex-direction: column; gap: 2px; width: 200px; } .ds-nav a { display: flex; align-items: center; min-height: 44px; padding: 8px 12px; font: 500 15px Urbanist, system-ui, sans-serif; color: #536562; text-decoration: none; border-radius: 10px; transition: color .15s, background-color .15s; } .ds-nav a:hover { color: #263f40; background: #f0f3ef; } .ds-nav a[aria-current=page] { color: #0f6655; background: #dcefe7; font-weight: 700; } .ds-nav a:focus-visible { outline: 2px solid #147d69; outline-offset: 2px; }"
+    },
+    {
+      "name": "Status Badge",
+      "kind": "chip",
+      "refersTo": "badge-success",
+      "description": "Tint-and-ink status pair with a dot.",
+      "html": "<span class=\"ds-badge\"><i></i>Paid</span> <span class=\"ds-badge late\"><i></i>Late</span>",
+      "css": ".ds-badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; font: 600 13px/1.4 Urbanist, system-ui, sans-serif; color: #0f6655; background: #dcefe7; border-radius: 8px; } .ds-badge i { width: 6px; height: 6px; background: currentColor; border-radius: 50%; } .ds-badge.late { color: #a84a35; background: #fbede8; }"
+    },
+    {
+      "name": "Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "White hairline card with section header.",
+      "html": "<section class=\"ds-card\"><h3>Spending budget</h3><p>Actual / planned</p></section>",
+      "css": ".ds-card { padding: 20px; background: #fff; border: 1px solid #e3e9e4; border-radius: 16px; box-shadow: 0 1px 2px rgba(38,63,64,.04), 0 1px 3px rgba(38,63,64,.03); font-family: Urbanist, system-ui, sans-serif; } .ds-card h3 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -.01em; color: #263f40; } .ds-card p { margin: 4px 0 0; font-size: 13px; font-weight: 600; color: #536562; }"
+    },
+    {
+      "name": "Hero KPI Card",
+      "kind": "custom",
+      "refersTo": "card-hero",
+      "description": "The one Forest Hero card: lead figure of the dashboard.",
+      "html": "<section class=\"ds-hero\"><span>Available</span><strong>1 240,50 €</strong><small>Income received − spending and savings</small></section>",
+      "css": ".ds-hero { display: flex; flex-direction: column; gap: 8px; padding: 20px 24px; color: #fff; background: #234a46; border-radius: 16px; font-family: Urbanist, system-ui, sans-serif; } .ds-hero span { font-weight: 600; } .ds-hero strong { font-size: 32px; line-height: 1.1; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; } .ds-hero small { font-size: 13px; color: #b9d2cb; }"
+    },
+    {
+      "name": "Envelope Progress Row",
+      "kind": "custom",
+      "refersTo": "card",
+      "description": "Label, actual / planned, bar and remainder: the repeated 'how much is left' pattern.",
+      "html": "<div class=\"ds-env\"><div><b>Groceries</b><span>320 / 450</span></div><progress value=\"320\" max=\"450\"></progress><small>130 left</small></div>",
+      "css": ".ds-env { display: flex; flex-direction: column; gap: 6px; width: 280px; font-family: Urbanist, system-ui, sans-serif; } .ds-env div { display: flex; justify-content: space-between; font-size: 14px; } .ds-env b { color: #263f40; } .ds-env span { color: #536562; font-variant-numeric: tabular-nums; } .ds-env progress { width: 100%; height: 8px; appearance: none; border: 0; border-radius: 4px; background: #e6ebe7; color: #147d69; overflow: hidden; } .ds-env progress::-webkit-progress-bar { background: #e6ebe7; } .ds-env progress::-webkit-progress-value { background: #147d69; border-radius: 4px; } .ds-env progress::-moz-progress-bar { background: #147d69; } .ds-env small { align-self: flex-end; font-size: 12px; color: #5f6f6b; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Calm Ledger",
+    "overview": "Foyra is a household's shared bookkeeping, not a trading screen. The ground is ivory with a green-grey cast, cards are white with a hairline border, and a single deep green speaks for every action and every active state. Terracotta coral appears only where money leaves: expenses, overspent lines, late payments. Nothing flashes, nothing urges; the interface reads like a tidy ledger that two people can open at the end of a month and trust.",
+    "keyCharacteristics": [
+      "Ivory ground, white hairline cards, one green accent, coral reserved for outflow.",
+      "Urbanist only, tabular numerals on every figure.",
+      "Flat by default; shadow only on floating layers.",
+      "44px touch targets; every text/background pair is contrast-tested in src/app/tokens.test.ts.",
+      "English, French and Arabic (RTL) are first-class: logical properties, charts forced LTR."
+    ],
+    "rules": [
+      { "name": "The Coral-Means-Out Rule", "body": "Terracotta marks money leaving or a limit exceeded, and nothing else.", "section": "colors" },
+      { "name": "The Ink-On-Tint Rule", "body": "Text on a tint uses the *-ink token, never the fill color. New pairs get a contrast test.", "section": "colors" },
+      { "name": "The One Hero Rule", "body": "Only one Forest Hero card per screen.", "section": "colors" },
+      { "name": "The Tabular Rule", "body": "tabular-nums on body; amounts right-aligned in tables.", "section": "typography" },
+      { "name": "The 16px Input Rule", "body": "Form controls are 16px so iOS never zooms.", "section": "typography" },
+      { "name": "The Flat-Until-Floating Rule", "body": "Shadow appears only on layers that float above the page.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do use var(--accent) for every action and active state, and coral only for outflow or overspend.",
+      "Do put amounts in tabular numerals, right-aligned in tables, never wrapped.",
+      "Do pair tint backgrounds with their *-ink text and verify new pairs in tokens.test.ts.",
+      "Do keep touch targets at 44px (--tap), including under a coarse pointer.",
+      "Do use logical properties so Arabic RTL works.",
+      "Do show an explicit empty state instead of an invented chart or number."
+    ],
+    "donts": [
+      "Don't add a second typeface, gradient text, glass cards, or neon glows.",
+      "Don't put a label or eyebrow above page titles; the breadcrumb already carries the location.",
+      "Don't use a colored side stripe thicker than 1px on cards or alerts, beyond the active-nav marker and late-payment edge.",
+      "Don't reintroduce bank accounts or balances.",
+      "Don't use shadows on cards at rest, or square corners."
+    ]
+  }
+}

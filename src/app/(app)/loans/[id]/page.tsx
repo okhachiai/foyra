@@ -40,7 +40,7 @@ export default async function LoanPage({ params }: { params: Promise<{ id: strin
   return (
     <>
       <PageHeader
-        eyebrow={<Link href="/loans" className="text-[inherit] no-underline hover:underline">Foyra / {t("Loans")}</Link>}
+        eyebrow={<Link href="/loans" className="text-[inherit] no-underline hover:underline">{t("Loans")}</Link>}
         title={c.name}
         subtitle={rows.length ? `${t("Planned end {date}", { date: monthYear(rows.at(-1)!.month, intl) })} · ${t(left > 1 ? "{n} payments left" : "{n} payment left", { n: left })}` : t("No payments")}
         actions={

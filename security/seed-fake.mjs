@@ -32,7 +32,8 @@ async function household(tag) {
   await prisma.budget.create({
     data: {
       householdId: h.id,
-      month: day(1),
+      startsOn: day(1),
+      endsOn: day(28),
       items: {
         create: [
           { householdId: h.id, kind: "INCOME", label: "Salaire", amount: 250000, categoryId: salaire.id },

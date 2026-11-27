@@ -2,10 +2,11 @@ import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { listCategories } from "@/lib/categories";
 import { addMonths } from "@/lib/amortization";
-import { actualTotals, envelopes, formatMonth, parseMonth, uncoveredFixedLines } from "@/lib/budget";
+import { actualTotals, envelopes, neighbours, parseMonth, pickBudget, uncoveredFixedLines } from "@/lib/budget";
+import { containsDate, monthPeriod } from "@/lib/period";
 import { getSplit } from "@/lib/split";
 import { getDashboard, getDashboardCharts, spendingPlan, upcomingCharges } from "@/lib/dashboard";
-import { dateFmt, monthLabel, parseDay, payers, todayIn } from "@/lib/ledger";
+import { dateFmt, monthLabel, parseDay, payers, periodLabel, todayIn } from "@/lib/ledger";
 import { getI18n } from "@/lib/i18n-server";
 import { configuredProviders } from "@/lib/llm";
 import { formatCents, formatWhole } from "@/lib/money";
@@ -15,7 +16,7 @@ import { Card, SectionHeader } from "@/components/ui/card";
 import { DateTile } from "@/components/ui/date-tile";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Icon } from "@/components/ui/icon";
-import { MonthNav } from "@/components/ui/month-nav";
+import { BudgetNav } from "@/components/ui/budget-nav";
 import { PageHeader } from "@/components/ui/page-header";
 import { ProgressBar } from "@/components/ui/progress";
 import { analyzeAction } from "@/app/actions";
@@ -26,7 +27,7 @@ import { AnalyticsBento, CashFlow, KpiRow, SpendingByCategory, type Kpi } from "
 
 const STATUS = { paid: ["success", "Paid"], due: ["warning", "Upcoming"], late: ["danger", "Late"] } as const;
 
-export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ m?: string }> }) {
+export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ b?: string }> }) {
   const user = await requireUser();
   const { t, intl } = await getI18n();
   const percent = new Intl.NumberFormat(intl, { style: "percent", maximumFractionDigits: 2 });
@@ -34,10 +35,13 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const month_ = (m: Date) => monthLabel(m, intl);
   const todayStr = todayIn(user.household.timezone);
   const today = parseDay(todayStr)!;
-  const month = parseMonth((await searchParams).m) ?? parseMonth(todayStr.slice(0, 7))!;
-  // Charts stop at the last day of the shown month, never past today, nor before the 1st of the shown month (future month).
-  const asOf = new Date(Math.max(month.getTime(), Math.min(today.getTime(), addMonths(month, 1).getTime() - 86_400_000)));
-  const [d, categories, members] = await Promise.all([getDashboard(user.householdId, today, month), listCategories(user.householdId), payers(user.householdId)]);
+  // Shown budget: the one requested, else the one open today (else the latest); without any budget, the current calendar month.
+  const shown = await pickBudget(user.householdId, today, (await searchParams).b);
+  const nav = shown && (await neighbours(user.householdId, shown));
+  const period = shown?.period ?? monthPeriod(today);
+  // Charts stop at the closing day of the shown period, never past today, nor before its opening (future budget).
+  const asOf = new Date(Math.max(period.start.getTime(), Math.min(today.getTime(), period.end.getTime())));
+  const [d, categories, members] = await Promise.all([getDashboard(user.householdId, today, period), listCategories(user.householdId), payers(user.householdId)]);
   const currency = user.household.currency;
   const money = (cents: number) => formatCents(cents, currency, intl);
   const round = (cents: number) => formatWhole(cents, currency, intl);
@@ -45,10 +49,10 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const [charts, actual, split, savings] = await Promise.all([
     // Charts only when real transactions exist: never an invented curve.
     d.recent.length ? getDashboardCharts(user.householdId, asOf, intl) : null,
-    actualTotals(user.householdId, d.month),
+    actualTotals(user.householdId, d.period),
     // Split: useful from two members.
-    getSplit(user.householdId, d.month).then((s) => (s.members.length > 1 ? s : null)),
-    getSavings(user.householdId, d.month, 3),
+    getSplit(user.householdId, d.period).then((s) => (s.members.length > 1 ? s : null)),
+    getSavings(user.householdId, d.period.start, 3),
   ]);
   const { lines, reserve } = budget ? envelopes(budget.tree) : { lines: [], reserve: null };
   const env = [...lines, ...(reserve ? [reserve] : [])];
@@ -71,46 +75,47 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       // Same computation as the budget's "actual remainder": the month's transactions only, never a bank balance.
       label: t("Available"), icon: "wallet", tone: "hero", value: d.net, prev: null, colors: ["var(--hero-muted)", "var(--hero-text)"],
       series: flow(netFlow ?? undefined).series,
-      note: t("Income received − spending and savings recorded this month. This is not a bank balance."),
+      note: t("Income received − spending and savings recorded in this period. This is not a bank balance."),
     },
-    { label: t("Income this month"), icon: "arrowIn", tone: "accent", value: d.income, note: t(d.budget ? "Entered in the month’s budget" : "No budget this month"), colors: ["var(--chart-1-soft)", "var(--chart-1)"], ...flow(charts?.flows.income) },
+    { label: t("Income this period"), icon: "arrowIn", tone: "accent", value: d.income, note: t(d.budget ? "Entered in the month’s budget" : "No budget this month"), colors: ["var(--chart-1-soft)", "var(--chart-1)"], ...flow(charts?.flows.income) },
     {
-      label: t("Spending this month"), icon: "arrowOut", tone: "expense", value: d.expense, upIsGood: false, colors: ["var(--chart-2-soft)", "var(--chart-2)"], ...flow(charts?.flows.expense),
+      label: t("Spending this period"), icon: "arrowOut", tone: "expense", value: d.expense, upIsGood: false, colors: ["var(--chart-2-soft)", "var(--chart-2)"], ...flow(charts?.flows.expense),
       note: used !== null && plan ? t("{pct}% of the spending budget ({amount})", { pct: used, amount: round(plan.planned) }) : t("Recorded transactions, no spending budget"),
     },
     {
-      label: t("Savings this month"), icon: "target", tone: "info", value: actual.savings, series: null, prev: null, colors: ["var(--chart-4)", "var(--chart-4)"],
-      note: savingsPlanned ? t("{pct}% of the {amount} planned in the budget", { pct: Math.round((actual.savings / savingsPlanned) * 100), amount: round(savingsPlanned) }) : t("Deposits this month, nothing planned in the budget"),
+      label: t("Savings this period"), icon: "target", tone: "info", value: actual.savings, series: null, prev: null, colors: ["var(--chart-4)", "var(--chart-4)"],
+      note: savingsPlanned ? t("{pct}% of the {amount} planned in the budget", { pct: Math.round((actual.savings / savingsPlanned) * 100), amount: round(savingsPlanned) }) : t("Deposits in this period, nothing planned in the budget"),
       progress: savingsPlanned ? { value: actual.savings, max: savingsPlanned, label: t("Savings paid in vs planned") } : undefined,
     },
   ];
-  const current = formatMonth(month) === todayStr.slice(0, 7);
+  const current = containsDate(period, today);
+  const label = periodLabel(period, intl);
   const due = upcomingCharges(charges, today);
   const recentSavings = [...savings.series].reverse();
   // Situation sentence: only figures computed above.
   const situation = [
-    t("{month}: {amount} of spending recorded", { month: month_(d.month).replace(/^./, (c) => c.toUpperCase()), amount: round(d.expense) }),
+    t("{month}: {amount} of spending recorded", { month: label.replace(/^./, (c) => c.toUpperCase()), amount: round(d.expense) }),
     d.budget && t("planned remainder {amount}", { amount: round(d.budget.totals.remaining) }),
     d.unpaid.length > 0 && t(d.unpaid.length > 1 ? "{n} payments due" : "{n} payment due", { n: d.unpaid.length }) + (d.late.count ? t(", {n} of them late", { n: d.late.count }) : ""),
   ].filter(Boolean).join(" · ");
-  const budgetHref = `/budget?m=${formatMonth(month)}`;
+  const budgetHref = shown ? `/budget?b=${encodeURIComponent(shown.id)}` : "/budget";
 
   return (
     <>
       <PageHeader
         eyebrow={`Foyra / ${t("Overview")}`}
         title={t("Your money, crystal clear.")}
-        subtitle={<>{situation}.{!current && <> <Link href="/dashboard">{t("Back to the current month")}</Link></>}</>}
+        subtitle={<>{situation}.{!current && <> <Link href="/dashboard">{t("Back to the current budget")}</Link></>}</>}
         actions={
           <>
-            {configuredProviders(user.household).length > 0 && (
+            {shown && configuredProviders(user.household).length > 0 && (
               <ActionForm action={analyzeAction} className="inline">
-                <input type="hidden" name="month" value={formatMonth(month)} />
-                <button type="submit" className="ghost"><Icon name="reports" className="size-4" />{t("Analyse {month}", { month: monthLabel(month, intl) })}</button>
+                <input type="hidden" name="budgetId" value={shown.id} />
+                <button type="submit" className="ghost"><Icon name="reports" className="size-4" />{t("Analyse {month}", { month: label })}</button>
               </ActionForm>
             )}
-            <a href={`/budget/export?m=${formatMonth(month)}`} className="button ghost"><Icon name="download" className="size-4" />{t("Export")}</a>
-            <MonthNav path="/dashboard" month={month} />
+            {shown && <a href={`/budget/export?b=${encodeURIComponent(shown.id)}`} className="button ghost"><Icon name="download" className="size-4" />{t("Export")}</a>}
+            {shown && nav && <BudgetNav path="/dashboard" period={period} prev={nav.prev} next={nav.next} />}
             <Link href="/transactions/new?back=dashboard" className="button"><Icon name="plus" className="size-4" />{t("Add a transaction")}</Link>
           </>
         }
@@ -127,7 +132,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         <Card>
           <SectionHeader
             title={t("Spending budget")}
-            subtitle={`${t("Actual / planned")} · ${month_(d.month)}`}
+            subtitle={`${t("Actual / planned")} · ${label}`}
             action={used !== null && <Badge tone={used > 100 ? "danger" : used > 90 ? "warning" : "success"}>{used}%</Badge>}
           />
           {plan && plan.lines.length > 0 ? (
@@ -189,7 +194,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
 
       <div className="dash-activity">
         <Card variant="table">
-          <SectionHeader title={t("Latest transactions")} subtitle={t("Up to the end of {month}", { month: month_(d.month) })} action={<Link href="/transactions" className="tap-link text-label font-bold">{t("See all")}</Link>} />
+          <SectionHeader title={t("Latest transactions")} subtitle={t("Up to the end of {month}", { month: label })} action={<Link href="/transactions" className="tap-link text-label font-bold">{t("See all")}</Link>} />
           {d.recent.length === 0 ? (
             <EmptyState title={t("No transactions")} action={<Link href="/transactions/new?back=dashboard">{t("Add a transaction")}</Link>} />
           ) : (
@@ -226,7 +231,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         </Card>
 
         <Card>
-          <SectionHeader title={t("Upcoming payments")} subtitle={t("Charges and loans for {month}", { month: month_(d.month) })} action={<Link href="/charges" className="tap-link text-label font-bold">{t("See charges")}</Link>} />
+          <SectionHeader title={t("Upcoming payments")} subtitle={t("Charges and loans for {month}", { month: label })} action={<Link href="/charges" className="tap-link text-label font-bold">{t("See charges")}</Link>} />
           {due.length === 0 ? (
             <EmptyState title={t("No payments due this month")} />
           ) : (
@@ -256,8 +261,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       </div>
 
       <section className="mt-10" aria-labelledby="details">
-        <p className="eyebrow">{t("Additional information")}</p>
-        <h2 id="details" className="mt-1">{t("Month details")}</h2>
+        <h2 id="details" className="mt-0">{t("Month details")}</h2>
         {budget && (
           <Card className="mb-4">
             <SectionHeader title={t("Budget summary")} subtitle={t("Planned in the budget, and actuals from recorded transactions")} action={<Link href={budgetHref} className="tap-link text-label font-bold">{t("See the budget")}</Link>} />

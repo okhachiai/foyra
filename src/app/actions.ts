@@ -9,15 +9,17 @@ import {
   changePassword, checkCredentials, clearLoginFailures, createMember, endSession, householdExists, loginBlocked, MAX_PASSWORD,
   recordLoginFailure, requireAdmin, requireUser, setDisabled, setRole, setupHousehold, setupToken, startSession, updateDisplayName, updateHousehold,
 } from "@/lib/auth";
+import { monthPeriod } from "@/lib/period";
 import { createEntry, deleteTransaction, LedgerError, NotFoundError, parseDay, todayIn, updateEntry, type EntryInput } from "@/lib/ledger";
 import { addDefaultCategories, createCategory, deleteCategory, parseForecast, setCategoryArchived, updateCategory, type CategoryFields } from "@/lib/categories";
-import { addItem, createBudget, formatMonth, type IncomeLine, itemSignature, moveItem, parseMonth, removeItem, saveItems, setBudgetStatus, type ItemFields } from "@/lib/budget";
+import { addItem, createBudget, deleteBudget, formatMonth, type IncomeLine, itemSignature, moveItem, parseMonth, removeItem, saveItems, setBudgetPeriod, setBudgetStatus, validateBudget, type ItemFields } from "@/lib/budget";
 import { createCharge, deleteCharge, payCharge, updateCharge, type ChargeInput } from "@/lib/charges";
 import { createLoan, deleteLoan, prepay, updateLoan, type LoanInput } from "@/lib/loans";
 import { configuredProviders, LlmError, localHostAllowed, PROVIDER_LABELS, sealSecret, secretStorageReady, testConnection, type LlmConfig } from "@/lib/llm";
+import { prisma } from "@/lib/db";
 import { parseCents } from "@/lib/money";
 import { applyPlan, requestReport, retryReport, undoPlan } from "@/lib/report";
-import { importMonth, parseMonthFile, type MonthFile } from "@/lib/budget-file";
+import { importBudget, parseBudgetFile } from "@/lib/budget-file";
 import { addSaving } from "@/lib/savings";
 import type { FormState } from "./form";
 import { itemFlags, sharedField, str } from "./form-fields";
@@ -284,8 +286,12 @@ export async function createEntryAction(_: FormState, fd: FormData): Promise<For
   if (failed(errors)) return { fields: errors };
   // Allow-list: only the fixed values "dashboard" and "budget" change the return page.
   const back = str(fd, "back");
-  return (await run(() => createEntry(user.householdId, user.id, { ...input, idempotencyKey: idempotencyKey(fd) })))
-    ?? done(back === "dashboard" ? "/dashboard" : `/${back === "budget" ? "budget" : "transactions"}?m=${formatMonth(input.occurredOn)}`);
+  const failure = await run(() => createEntry(user.householdId, user.id, { ...input, idempotencyKey: idempotencyKey(fd) }));
+  if (failure) return failure;
+  if (back === "dashboard") done("/dashboard");
+  // Back to the budget whose period contains the transaction's date.
+  const budget = back === "budget" ? await prisma.budget.findFirst({ where: { householdId: user.householdId, startsOn: { lte: input.occurredOn }, endsOn: { gte: input.occurredOn } }, select: { id: true } }) : null;
+  return done(back === "budget" ? (budget ? `/budget?b=${encodeURIComponent(budget.id)}` : "/budget") : `/transactions?m=${formatMonth(input.occurredOn)}`);
 }
 
 export async function updateTransactionAction(_: FormState, fd: FormData): Promise<FormState> {
@@ -358,14 +364,26 @@ export async function addDefaultCategoriesAction(): Promise<FormState> {
   done("/categories");
 }
 
-// --- Monthly budget (no transaction is changed here) ---
+// --- Budgets: a period with an opening and a closing date (no transaction is changed here) ---
 
 const BUDGET_AMOUNT = "Invalid amount: 0 or more, at most 2 decimals (e.g. 150 or 12.50).";
 
+/** Opening and closing dates of a budget form (`startsOn`, `endsOn`, YYYY-MM-DD, both required, closing not before opening). */
+function periodFields(fd: FormData, errors: Errors) {
+  const start = parseDay(str(fd, "startsOn")), end = parseDay(str(fd, "endsOn"));
+  if (!start) errors.startsOn ??= "Invalid date.";
+  if (!end) errors.endsOn ??= "Invalid date.";
+  if (start && end && end < start) errors.endsOn ??= "The closing date must not be before the opening date.";
+  return { start: start ?? new Date(0), end: end ?? new Date(0) };
+}
+
 export async function createBudgetAction(_: FormState, fd: FormData): Promise<FormState> {
   const user = await requireUser();
-  const month = parseMonth(str(fd, "month"));
-  if (!month) return { error: "Invalid month." };
+  const errors: Errors = {};
+  // One date at creation: the closing date is set when the budget is validated (provisionally the end of the opening month).
+  const start = parseDay(str(fd, "startsOn"));
+  if (!start) return { fields: { startsOn: "Invalid date." } };
+  const period = monthPeriod(start);
   // Income entered at creation: rows `inc:label` / `inc:amount` / `inc:cat`; a row with neither label nor amount is ignored.
   const labels = fd.getAll("inc:label"), amounts = fd.getAll("inc:amount"), cats = fd.getAll("inc:cat");
   const incomes: IncomeLine[] = [];
@@ -377,8 +395,24 @@ export async function createBudgetAction(_: FormState, fd: FormData): Promise<Fo
     if (amount === undefined) return { error: `${label}: ${(await getI18n()).t(BUDGET_AMOUNT)}` };
     incomes.push({ label, amount, categoryId: String(cats[k] ?? "") || null });
   }
-  await createBudget(user.householdId, month, labels.length ? incomes : undefined);
-  done(`/budget?m=${formatMonth(month)}`);
+  let id = "";
+  return (await run(async () => (id = (await createBudget(user.householdId, period, labels.length ? incomes : undefined)).id))) ?? done(`/budget?b=${encodeURIComponent(id)}`);
+}
+
+/** Changes the opening and closing dates of a budget. */
+export async function updateBudgetPeriodAction(_: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireUser();
+  const id = str(fd, "budgetId");
+  const errors: Errors = {};
+  const period = periodFields(fd, errors);
+  if (failed(errors)) return { fields: errors };
+  return (await run(() => setBudgetPeriod(user.householdId, id, period))) ?? done(`/budget?b=${encodeURIComponent(id)}&ok=1`);
+}
+
+/** Deletes a budget and its lines; transactions are kept (they belong to a period by date only). */
+export async function deleteBudgetAction(_: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireUser();
+  return (await run(() => deleteBudget(user.householdId, str(fd, "budgetId")))) ?? done("/budget");
 }
 
 /** Fields of a row `<prefix>label`, `<prefix>amount`…; empty amount = 0. */
@@ -399,8 +433,6 @@ function itemFields(fd: FormData, prefix: string, errors: Errors): ItemFields {
  */
 export async function budgetAction(_: FormState, fd: FormData): Promise<FormState> {
   const user = await requireUser();
-  const month = parseMonth(str(fd, "month"));
-  if (!month) return { error: "Invalid month." };
   const budgetId = str(fd, "budgetId");
   const op = str(fd, "op");
   const errors: Errors = {};
@@ -421,7 +453,8 @@ export async function budgetAction(_: FormState, fd: FormData): Promise<FormStat
 
   const error = await run(async () => {
     if (op.startsWith("status:")) {
-      await setBudgetStatus(user.householdId, budgetId, op.slice(7) === "VALIDATED" ? "VALIDATED" : "DRAFT");
+      if (op.slice(7) === "VALIDATED") await validateBudget(user.householdId, budgetId, parseDay(todayIn(user.household.timezone))!);
+      else await setBudgetStatus(user.householdId, budgetId, "DRAFT");
       return;
     }
     if (changed.size) await saveItems(user.householdId, budgetId, changed);
@@ -429,18 +462,18 @@ export async function budgetAction(_: FormState, fd: FormData): Promise<FormStat
     if (op.startsWith("move:")) await moveItem(user.householdId, budgetId, op.slice(op.indexOf(":", 5) + 1), op.startsWith("move:up:") ? "up" : "down");
     if (added) await addItem(user.householdId, budgetId, added);
   });
-  return error ?? done(`/budget?m=${formatMonth(month)}&ok=1`);
+  return error ?? done(`/budget?b=${encodeURIComponent(budgetId)}&ok=1`);
 }
 
-/** Import of an exported file (`file`): the file's month becomes identical to the source database's.
+/** Import of an exported file (`file`): the file's budget period becomes identical to the source database's.
  * ADMIN only: the import creates and changes categories, charges and loans, and replaces every member's transactions. */
 export async function importBudgetAction(_: FormState, fd: FormData): Promise<FormState> {
   const user = await requireAdmin();
   const file = fd.get("file");
   if (!(file instanceof File) || !file.size) return { error: "Choose an exported file (.json)." };
   if (file.size > 1_000_000) return { error: "File too large (1 MB maximum)." }; // Server Actions limit
-  let data: MonthFile | undefined;
-  return (await run(async () => importMonth(user.householdId, (data = parseMonthFile(await file.text()))))) ?? done(`/budget?m=${data!.month}&ok=1`);
+  let id: string | null = null;
+  return (await run(async () => (id = await importBudget(user.householdId, parseBudgetFile(await file.text()))))) ?? done(id ? `/budget?b=${encodeURIComponent(id)}&ok=1` : "/budget");
 }
 
 // --- Fixed charges ---
@@ -573,26 +606,25 @@ export async function prepayLoanAction(_: FormState, fd: FormData): Promise<Form
 
 // --- Reports (nothing is written to the budget or transactions without an explicit click) ---
 
-/** On-demand report (MANUAL): today's, or review of the past month; optional `provider` = one-off try, else the household preference. */
+/** On-demand report (MANUAL): today's, or review of a budget period (`budgetId`, else the last closed one); optional `provider` = one-off try, else the household preference. */
 export async function analyzeAction(_: FormState, fd: FormData): Promise<FormState> {
   const user = await requireUser();
   const errors: Errors = {};
   const provider = providerField(fd, "provider", user.household, errors) ?? undefined;
   if (failed(errors)) return { fields: errors };
   const kind = str(fd, "kind") === "MONTHLY" ? "MONTHLY" : "DAILY";
-  const month = str(fd, "month") ? parseMonth(str(fd, "month")) : undefined;
-  if (month === null) return { error: "Invalid month." };
+  const budgetId = str(fd, "budgetId") || undefined;
   let id = "";
-  return (await run(async () => (id = (await requestReport(user, kind, parseDay(todayIn(user.household.timezone))!, "MANUAL", { provider, month, locale: (await getI18n()).locale })).id))) ?? done(`/reports?id=${encodeURIComponent(id)}`);
+  return (await run(async () => (id = (await requestReport(user, kind, parseDay(todayIn(user.household.timezone))!, "MANUAL", { provider, budgetId, locale: (await getI18n()).locale })).id))) ?? done(`/reports?id=${encodeURIComponent(id)}`);
 }
 
-/** Preparing a month's budget: proposed split of what's left over the variable expenses. */
+/** Preparing a budget: proposed split of what's left over the variable expenses. */
 export async function planAction(_: FormState, fd: FormData): Promise<FormState> {
   const user = await requireUser();
-  const month = parseMonth(str(fd, "month"));
-  if (!month) return { error: "Invalid month." };
+  const budgetId = str(fd, "budgetId");
+  if (!budgetId) return { error: "Item not found." };
   let id = "";
-  return (await run(async () => (id = (await requestReport(user, "PLAN", parseDay(todayIn(user.household.timezone))!, "MANUAL", { month, locale: (await getI18n()).locale })).id))) ?? done(`/reports?id=${encodeURIComponent(id)}`);
+  return (await run(async () => (id = (await requestReport(user, "PLAN", parseDay(todayIn(user.household.timezone))!, "MANUAL", { budgetId, locale: (await getI18n()).locale })).id))) ?? done(`/reports?id=${encodeURIComponent(id)}`);
 }
 
 export async function applyPlanAction(_: FormState, fd: FormData): Promise<FormState> {

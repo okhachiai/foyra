@@ -1,3 +1,4 @@
+import { monthPeriod } from "./period";
 // Audit de sécurité 2026-11-11 : isolation inter-foyers, rôles, intégrité. Données fictives (@example.test), base foyra_test.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -15,8 +16,8 @@ vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 
 import { createCategoryAction, importBudgetAction, updateLlmAction } from "@/app/actions";
 import { checkCredentials, clearLoginFailures, createMember, loginBlocked, MAX_PASSWORD, recordLoginFailure, setDisabled, setRole, setupHousehold, startSession } from "./auth";
-import { createBudget, removeItem, saveItems, setBudgetStatus } from "./budget";
-import { exportMonth, importMonth, parseMonthFile } from "./budget-file";
+import { closeBudget, createBudget, deleteBudget, removeItem, saveItems, setBudgetPeriod, setBudgetStatus } from "./budget";
+import { exportBudget, importBudget, parseBudgetFile } from "./budget-file";
 import { deleteCategory, setCategoryArchived, updateCategory } from "./categories";
 import { createCharge, deleteCharge, payCharge, updateCharge } from "./charges";
 import { prisma } from "./db";
@@ -39,7 +40,7 @@ async function seed(tag: string) {
   const tx = await createEntry(hh, admin.id, { kind: "EXPENSE", amount: 4200, occurredOn: D("2026-03-10"), note: `secret ${tag}`, categoryId: expense.id, paidById: admin.id });
   const charge = await createCharge(hh, { active: true, name: `Rent ${tag}`, dueDay: 5, categoryId: expense.id, startMonth: MONTH, endMonth: null, shared: true });
   const loan = await createLoan(hh, { name: `Prêt ${tag}`, categoryId: expense.id, firstDue: D("2026-01-05"), principal: 1_000_000, annualRate: 0, termMonths: 10, payment: null, insurance: 0 });
-  const budget = await createBudget(hh, MONTH);
+  const budget = await createBudget(hh, monthPeriod(MONTH));
   const item = (await prisma.budgetItem.findFirst({ where: { budgetId: budget.id } }))!;
   const report = await prisma.report.create({
     data: { householdId: hh, budgetId: budget.id, userId: admin.id, day: MONTH, kind: "PLAN", trigger: "MANUAL", provider: "CLAUDE", model: "x", input: {}, output: { lines: [{ budgetItemId: item.id, amount: 1, reason: "" }], advice: "" } },
@@ -77,6 +78,10 @@ describe("IDOR : un foyer A n'atteint jamais les objets du foyer B", () => {
       ["saveItems", () => saveItems(A.hh, B.budget.id, new Map([[B.item.id, { label: "pwn", amount: 1, included: true, recurring: true }]]))],
       ["removeItem", () => removeItem(A.hh, B.budget.id, B.item.id)],
       ["setBudgetStatus", () => setBudgetStatus(A.hh, B.budget.id, "VALIDATED")],
+      ["deleteBudget", () => deleteBudget(A.hh, B.budget.id)],
+      ["setBudgetPeriod", () => setBudgetPeriod(A.hh, B.budget.id, { start: D("2027-01-01"), end: D("2027-01-31") })],
+      ["closeBudget", () => closeBudget(A.hh, B.budget.id, D("2026-03-10"))],
+      ["exportBudget", () => exportBudget(A.hh, B.budget.id)],
       ["setRole", () => setRole(A.hh, A.admin.id, B.member.id, "ADMIN")],
       ["setDisabled", () => setDisabled(A.hh, A.admin.id, B.admin.id, true)],
       ["applyPlan", () => applyPlan(A.admin, B.report.id)],
@@ -97,15 +102,15 @@ describe("IDOR : un foyer A n'atteint jamais les objets du foyer B", () => {
   });
 
   it("l'export de A ne contient aucune donnée de B", async () => {
-    const json = JSON.stringify(await exportMonth(A.hh, MONTH));
+    const json = JSON.stringify(await exportBudget(A.hh, A.budget.id));
     expect(json).not.toContain("secret b");
     expect(json).not.toContain("example.test\",\"name\":\"Admin b");
     expect(json).not.toMatch(/passwordHash|householdId/);
   });
 
   it("un fichier importé dans A n'écrit que dans A (rapprochement par nom/e-mail du foyer)", async () => {
-    const file = await exportMonth(B.hh, MONTH);
-    const e = await err(importMonth(A.hh, file));
+    const file = await exportBudget(B.hh, B.budget.id);
+    const e = await err(importBudget(A.hh, file));
     expect((e as Error).message).toMatch(/not found/); // membres de B inconnus dans A
     expect(await prisma.transaction.count({ where: { householdId: B.hh } })).toBe(1);
   });
@@ -152,7 +157,7 @@ describe("FOY-004 / FOY-005 : l'import refuse ce que la saisie refuse (LedgerErr
   });
   for (const amount of [0, 2 ** 31]) {
     it(`montant ${amount} refusé par le parseur`, () => {
-      expect(() => parseMonthFile(base(amount))).toThrow(LedgerError);
+      expect(() => parseBudgetFile(base(amount))).toThrow(LedgerError);
     });
   }
 
@@ -162,14 +167,14 @@ describe("FOY-004 / FOY-005 : l'import refuse ce que la saisie refuse (LedgerErr
       categories: [{ kind: "INCOME", name: "Salaire", parent: null, fixed: false, savings: false }],
       charges: [{ kind: "EXPENSE", name: "x", category: 0, active: true, dueDay: 1, startMonth: "2026-03", endMonth: null, shared: true, loan: null }],
     });
-    expect(() => parseMonthFile(raw)).toThrow(/income category/);
+    expect(() => parseBudgetFile(raw)).toThrow(/income category/);
   });
 
   it("remboursement anticipé supérieur au capital restant refusé, rien n'est écrit", async () => {
-    const file = await exportMonth(A.hh, MONTH);
+    const file = await exportBudget(A.hh, A.budget.id);
     const ci = file.charges.findIndex((c) => c.loan);
-    file.transactions.push({ kind: "EXPENSE", amount: 2_000_000, occurredOn: "2026-03-20", note: null, category: null, shared: true, paidBy: 0, createdBy: 0, payment: null, prepayment: { charge: ci, mode: "REDUCE_TERM" } });
-    const e = (await err(importMonth(A.hh, parseMonthFile(JSON.stringify(file))))) as Error;
+    file.transactions.push({ kind: "EXPENSE", amount: 2_000_000, occurredOn: "2026-03-20", note: null, category: null, shared: true, paidBy: 0, createdBy: 0, payment: null, paymentMonth: null, prepayment: { charge: ci, mode: "REDUCE_TERM" } });
+    const e = (await err(importBudget(A.hh, parseBudgetFile(JSON.stringify(file))))) as Error;
     expect(e).toBeInstanceOf(LedgerError);
     expect(e.message).toMatch(/principal still owed/);
     expect(await prisma.loanPrepayment.count({ where: { loanId: A.loan.id } })).toBe(0);

@@ -3,6 +3,7 @@ import { prisma, type Db } from "./db";
 import { addMonths, buildSchedule, dueDate } from "./amortization";
 import { buildTree, type Item } from "./budget";
 import { createEntryTx, isCode, LedgerError, NotFoundError } from "./ledger";
+import { addDays, containsDate, periodMonths, type Period } from "./period";
 
 export type ChargeInput = {
   active: boolean; name: string; dueDay: number; categoryId: string; startMonth: Date; endMonth: Date | null; shared: boolean;
@@ -80,11 +81,15 @@ export function plannedAmount(items: Item[], charge: { categoryId: string; name:
 
 /**
  * Charges applicables au mois, triées par échéance, avec leur paiement du mois (et sa dépense) s'il existe.
- * Montant : ligne du budget du mois (`budgeted` faux et 0 sans budget ni ligne) ;
+ * Montant : ligne du budget dont la période contient l'échéance (`budgeted` faux et 0 sans budget ni ligne) ;
  * charge-crédit : échéance du mois (assurance incluse), absente si le crédit n'a pas d'échéance ce mois.
  */
 export async function listMonthCharges(householdId: string, month: Date) {
-  const budget = await prisma.budget.findUnique({ where: { householdId_month: { householdId, month } }, include: { items: true } });
+  // Budgets qui touchent le mois (un mois peut en couvrir deux) : chaque échéance lit celui qui la contient.
+  const budgets = await prisma.budget.findMany({
+    where: { householdId, startsOn: { lte: addDays(addMonths(month, 1), -1) }, endsOn: { gte: month } },
+    include: { items: true },
+  });
   const charges = await prisma.fixedCharge.findMany({
     where: { householdId, active: true, startMonth: { lte: month }, OR: [{ endMonth: null }, { endMonth: { gte: month } }] },
     include: {
@@ -99,12 +104,20 @@ export async function listMonthCharges(householdId: string, month: Date) {
     const row = loan ? loanRow({ ...c, loan }, month) : null;
     // Mois déjà payé mais sans échéance (crédit soldé depuis) : la charge payée reste comptée.
     if (row === undefined && !payment) return [];
+    const due = dueDate(c, month);
+    const budget = budgets.find((b) => containsDate({ start: b.startsOn, end: b.endsOn }, due));
     const planned = row === null ? plannedAmount(budget?.items ?? [], c) : row?.total ?? payment!.transaction.amount;
     const amount = planned ?? 0, budgeted = planned !== null;
     // Crédit : échéance n sur N (durée initiale) et date de 1ʳᵉ échéance.
     const installment = loan && row ? { n: row.n, of: loan.termMonths, firstDue: dueDate(c, c.startMonth) } : null;
-    return [{ ...c, amount, budgeted, loanId: loan?.id ?? null, due: dueDate(c, month), payment, installment }];
+    return [{ ...c, amount, budgeted, loanId: loan?.id ?? null, due, payment, installment }];
   });
+}
+
+/** Échéances des charges dont la date tombe dans la période (un mois civil par mois touché), triées par date. */
+export async function listPeriodCharges(householdId: string, period: Period) {
+  const lists = await Promise.all(periodMonths(period).map((m) => listMonthCharges(householdId, m)));
+  return lists.flat().filter((c) => containsDate(period, c.due)).sort((a, b) => a.due.getTime() - b.due.getTime() || a.name.localeCompare(b.name));
 }
 
 const ALREADY_PAID = "This charge is already paid for this month.";

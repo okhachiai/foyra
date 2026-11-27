@@ -56,7 +56,7 @@ export async function getSavings(householdId: string, month: Date, count = 12) {
   const [paid, before, budgets, recent] = await Promise.all([
     prisma.transaction.findMany({ where: { ...inSavings, occurredOn: { gte: from, lt: to } }, select: { occurredOn: true, amount: true } }),
     prisma.transaction.aggregate({ where: { ...inSavings, occurredOn: { lt: from } }, _sum: { amount: true } }),
-    prisma.budget.findMany({ where: { householdId, month: { gte: from, lt: to } }, include: { items: true } }),
+    prisma.budget.findMany({ where: { householdId, startsOn: { gte: from, lt: to } }, include: { items: true } }),
     prisma.transaction.findMany({
       where: { ...inSavings, occurredOn: { lt: to } },
       orderBy: [{ occurredOn: "desc" }, { createdAt: "desc" }],
@@ -64,10 +64,12 @@ export async function getSavings(householdId: string, month: Date, count = 12) {
       include: { paidBy: { select: { name: true } } },
     }),
   ]);
-  // Prévu : lignes principales incluses rattachées à une catégorie d'épargne.
-  const planned = new Map(
-    budgets.map((b) => [formatMonth(b.month), buildTree(b.items).reduce((s, n) => s + (n.included && n.categoryId && ids.includes(n.categoryId) ? n.total : 0), 0)]),
-  );
+  // Prévu : lignes principales incluses rattachées à une catégorie d'épargne ; le budget compte dans le mois civil de son ouverture.
+  const planned = new Map<string, number>();
+  for (const b of budgets) {
+    const total = buildTree(b.items).reduce((s, n) => s + (n.included && n.categoryId && ids.includes(n.categoryId) ? n.total : 0), 0);
+    planned.set(formatMonth(b.startsOn), (planned.get(formatMonth(b.startsOn)) ?? 0) + total);
+  }
   const months = Array.from({ length: count }, (_, i) => addMonths(from, i));
   return { series: savingsSeries(months, paid, planned, before._sum.amount ?? 0), recent };
 }
