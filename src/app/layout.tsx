@@ -4,6 +4,8 @@ import "./globals.css";
 import { cookies } from "next/headers";
 import { getI18n } from "@/lib/i18n-server";
 import { THEME_COOKIE } from "@/lib/i18n";
+import { FLASH_COOKIE, parseFlash } from "@/lib/flash";
+import { ToastProvider } from "@/components/ui/toaster";
 import { I18nProvider } from "./i18n";
 
 // Rounded geometric sans for the whole UI (headings, amounts, text).
@@ -34,12 +36,14 @@ const followSystem = `(()=>{const d=document.documentElement,m=matchMedia("(pref
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const { locale, dir } = await getI18n();
-  const theme = (await cookies()).get(THEME_COOKIE)?.value;
+  const jar = await cookies();
+  const theme = jar.get(THEME_COOKIE)?.value;
+  const flash = parseFlash(jar.get(FLASH_COOKIE)?.value);
   return (
     // suppressHydrationWarning: data-theme may be set by the script before hydration.
     <html lang={locale} dir={dir} className={sans.variable} data-theme={theme === "dark" || theme === "light" ? theme : undefined} suppressHydrationWarning>
       <head><script dangerouslySetInnerHTML={{ __html: followSystem }} /></head>
-      <body><I18nProvider locale={locale}>{children}</I18nProvider></body>
+      <body><I18nProvider locale={locale}><ToastProvider flash={flash}>{children}</ToastProvider></I18nProvider></body>
     </html>
   );
 }

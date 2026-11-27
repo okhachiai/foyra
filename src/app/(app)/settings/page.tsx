@@ -1,6 +1,5 @@
 import { requireUser } from "@/lib/auth";
 import { Card, SectionHeader } from "@/components/ui/card";
-import { Icon } from "@/components/ui/icon";
 import { PageHeader } from "@/components/ui/page-header";
 import { updateHouseholdAction, updateProfileAction } from "@/app/actions";
 import { ActionForm, Field } from "@/app/form";
@@ -8,17 +7,15 @@ import { SettingsNav } from "@/app/nav";
 import { LanguageSwitch } from "@/components/ui/language-switch";
 import { getI18n } from "@/lib/i18n-server";
 
-export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ ok?: string }> }) {
+export default async function SettingsPage() {
   const user = await requireUser();
   const { t } = await getI18n();
   const admin = user.role === "ADMIN";
-  const ok = (await searchParams).ok;
 
   return (
     <>
       <PageHeader eyebrow={t("Settings")} title={t("General")} subtitle={t("Your profile, language, the household and how monthly budgets are created.")} />
       <SettingsNav admin={admin} />
-      {ok && <p role="status" className="alert success mb-4"><Icon name="shield" className="mt-0.5 size-4 shrink-0" />{t("Changes saved.")}</p>}
 
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <Card>

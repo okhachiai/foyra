@@ -2,7 +2,6 @@ import { requireAdmin } from "@/lib/auth";
 import { configuredProviders, DEFAULT_CLAUDE_MODEL, PROVIDER_LABELS, secretStorageReady } from "@/lib/llm";
 import { Badge } from "@/components/ui/badge";
 import { Card, SectionHeader } from "@/components/ui/card";
-import { Icon } from "@/components/ui/icon";
 import { PageHeader } from "@/components/ui/page-header";
 import { updateLlmAction } from "@/app/actions";
 import { ActionForm, Field } from "@/app/form";
@@ -12,10 +11,9 @@ import { prisma } from "@/lib/db";
 import { getI18n } from "@/lib/i18n-server";
 
 /** AI report provider (Claude or a local model); administrators only. */
-export default async function AiSettingsPage({ searchParams }: { searchParams: Promise<{ ok?: string }> }) {
+export default async function AiSettingsPage() {
   const admin = await requireAdmin();
   const { t } = await getI18n();
-  const ok = (await searchParams).ok;
   const h = admin.household;
   const providers = configuredProviders(h);
   const lastAuto = await prisma.report.findFirst({ where: { householdId: h.id, trigger: "AUTO" }, orderBy: { createdAt: "desc" } });
@@ -24,7 +22,6 @@ export default async function AiSettingsPage({ searchParams }: { searchParams: P
     <>
       <PageHeader eyebrow={t("Settings")} title={t("AI")} subtitle={t("Provider used for reports and budget allocation.")} />
       <SettingsNav admin />
-      {ok && <p role="status" className="alert success mb-4"><Icon name="shield" className="mt-0.5 size-4 shrink-0" />{t("AI settings saved.")}</p>}
 
       {!secretStorageReady() && <p role="alert" className="alert danger mb-4">{t("API key storage is disabled until the operator configures LLM_KEY_SECRET.")}</p>}
       {!process.env.CRON_TOKEN && <p role="status" className="alert mb-4">{t("AI generation is unavailable until the operator configures the report worker.")}</p>}

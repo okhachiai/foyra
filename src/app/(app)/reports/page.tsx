@@ -35,10 +35,10 @@ const GROUPS = { income: "Income", fixed: "Fixed charges", savings: "Savings", v
 type Money = (cents: number) => string;
 type Ctx = { money: Money; t: T; intl: string };
 
-export default async function ReportsPage({ searchParams }: { searchParams: Promise<{ id?: string; lines?: string; page?: string; undone?: string }> }) {
+export default async function ReportsPage({ searchParams }: { searchParams: Promise<{ id?: string; page?: string }> }) {
   const user = await requireUser();
   const { t, intl } = await getI18n();
-  const { id, lines, page: rawPage, undone } = await searchParams;
+  const { id, page: rawPage } = await searchParams;
   const page = Math.min(10000, Math.max(1, Math.floor(Number(rawPage)) || 1));
   const providers = configuredProviders(user.household);
   const reports = await listReports(user, page);
@@ -50,10 +50,8 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
 
   return (
     <>
-      <ReportRefresh active={pending || reports.some((r) => ["QUEUED", "RUNNING"].includes(r.status))} />
-      {undone && <p role="status" className="alert success">{t("The previous allocation has been restored.")}</p>}
+      <ReportRefresh active={pending || reports.some((r) => ["QUEUED", "RUNNING"].includes(r.status))} status={report?.status} />
       <PageHeader eyebrow={`Foyra / ${t("AI reports")}`} title={t("AI reports")} subtitle={t("Analyses of your budget: figures computed by Foyra, comments written by the AI.")} />
-      {lines && <p role="status" className="alert success mb-4"><Icon name="shield" className="size-5 shrink-0" />{t("Allocation applied: {n} budget line(s) updated.", { n: lines })}</p>}
 
       <div className="grid items-start gap-4 lg:grid-cols-12">
         <div className="flex min-w-0 flex-col gap-4 lg:col-span-8">

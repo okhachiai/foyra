@@ -1,6 +1,6 @@
 "use server";
 
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -25,6 +25,8 @@ import type { FormState } from "./form";
 import { itemFlags, sharedField, str } from "./form-fields";
 import { LOCALE_COOKIE, toLocale } from "@/lib/i18n";
 import { getI18n } from "@/lib/i18n-server";
+import { FLASH_COOKIE, type ToastType } from "@/lib/flash";
+import type { Vars } from "@/lib/i18n";
 
 // Messages are English source text; ActionForm translates them for display (see i18n.ts).
 const AMOUNT_ERROR = "Invalid amount: a number above 0, at most 2 decimals (e.g. 12.50).";
@@ -79,7 +81,12 @@ function requiredField(fd: FormData, name: string, errors: Errors) {
   return value;
 }
 
-function done(path: string): never {
+/**
+ * Success exit: leaves a one-shot toast message (cookie read by the root layout, see ToastProvider), then redirects.
+ * Always `return done(…)` / `?? done(…)`: it is async because cookies() is.
+ */
+async function done(path: string, text?: string, opts: { vars?: Vars; type?: ToastType } = {}): Promise<never> {
+  if (text) (await cookies()).set(FLASH_COOKIE, JSON.stringify({ type: opts.type ?? "success", text, vars: opts.vars, n: randomUUID().slice(0, 8) }), { path: "/", maxAge: 60, sameSite: "lax", httpOnly: false });
   revalidatePath("/", "layout");
   redirect(path);
 }
@@ -106,7 +113,7 @@ export async function setupAction(_: FormState, fd: FormData): Promise<FormState
   const admin = await setupHousehold(input);
   if (!admin) redirect("/login"); // another setup won the race
   await startSession(admin.id);
-  done("/dashboard");
+  return done("/dashboard", "Household created. Welcome to Foyra!");
 }
 
 export async function loginAction(_: FormState, fd: FormData): Promise<FormState> {
@@ -124,11 +131,12 @@ export async function loginAction(_: FormState, fd: FormData): Promise<FormState
   }
   clearLoginFailures(ip, email);
   await startSession(user.id);
-  done("/dashboard");
+  return done("/dashboard", "Signed in. Welcome back!");
 }
 
 export async function logoutAction() {
   await endSession();
+  (await cookies()).set(FLASH_COOKIE, JSON.stringify({ type: "info", text: "You have been signed out.", n: randomUUID().slice(0, 8) }), { path: "/", maxAge: 60, sameSite: "lax", httpOnly: false });
   redirect("/login");
 }
 
@@ -149,20 +157,22 @@ export async function createMemberAction(_: FormState, fd: FormData): Promise<Fo
   const input = { name: requiredField(fd, "name", errors), email: emailField(fd, errors), password: await passwordField(fd, errors), role };
   if (failed(errors)) return { fields: errors };
   if (!(await createMember(admin.householdId, input))) return { fields: { email: "This address is already in use." } };
-  done("/members");
+  return done("/members", "Member {name} added.", { vars: { name: input.name } });
 }
 
 export async function setRoleAction(_: FormState, fd: FormData): Promise<FormState> {
   const admin = await requireAdmin();
   const id = str(fd, "id");
   const role: Role = str(fd, "role") === "ADMIN" ? "ADMIN" : "MEMBER";
-  return (await run(() => setRole(admin.householdId, admin.id, id, role))) ?? done(`/members/${encodeURIComponent(id)}`);
+  return (await run(() => setRole(admin.householdId, admin.id, id, role))) ?? done(`/members/${encodeURIComponent(id)}`, role === "ADMIN" ? "Member is now an administrator." : "Member is now a regular member.");
 }
 
 export async function setDisabledAction(_: FormState, fd: FormData): Promise<FormState> {
   const admin = await requireAdmin();
   const id = str(fd, "id");
-  return (await run(() => setDisabled(admin.householdId, admin.id, id, str(fd, "disabled") === "1"))) ?? done(`/members/${encodeURIComponent(id)}`);
+  const disable = str(fd, "disabled") === "1";
+  return (await run(() => setDisabled(admin.householdId, admin.id, id, disable)))
+    ?? (disable ? done(`/members/${encodeURIComponent(id)}`, "Account disabled. This member can no longer sign in.", { type: "warning" }) : done(`/members/${encodeURIComponent(id)}`, "Account re-enabled."));
 }
 
 // --- Preferences ---
@@ -182,7 +192,7 @@ export async function updateProfileAction(_: FormState, fd: FormData): Promise<F
   const name = requiredField(fd, "name", errors);
   if (failed(errors)) return { fields: errors };
   await updateDisplayName(user.id, name);
-  done("/settings?ok=profile");
+  return done("/settings", "Your name has been updated.");
 }
 
 export async function updateHouseholdAction(_: FormState, fd: FormData): Promise<FormState> {
@@ -193,7 +203,7 @@ export async function updateHouseholdAction(_: FormState, fd: FormData): Promise
   if (budgetSource !== "PREVIOUS" && budgetSource !== "TEMPLATES") errors.budgetSource ??= "Invalid choice.";
   if (failed(errors)) return { fields: errors };
   await updateHousehold(admin.householdId, { name, budgetSource });
-  done("/settings?ok=household");
+  return done("/settings", "Household settings saved.");
 }
 
 /** Secret key: empty = unchanged (never shown again), `clear_<name>` checked = erased. Encrypted on save (an old plaintext key gets encrypted along the way). */
@@ -230,7 +240,7 @@ export async function updateLlmAction(_: FormState, fd: FormData): Promise<FormS
   if (str(fd, "intent") === "test") return testLlm(config);
   if (config.aiAutomatic && (!process.env.CRON_TOKEN || !configuredProviders(config).length)) return { error: "Configure a provider and the report worker before enabling automatic reports." };
   await updateHousehold(admin.householdId, config);
-  done("/settings/ai?ok=1");
+  return done("/settings/ai", "AI settings saved.");
 }
 
 /** Tests each filled-in provider with the form values (not saved). */
@@ -260,7 +270,7 @@ export async function changePasswordAction(_: FormState, fd: FormData): Promise<
   const password = await passwordField(fd, errors);
   if (String(fd.get("confirm") ?? "") !== password) errors.confirm ??= "The confirmation does not match.";
   if (failed(errors)) return { fields: errors };
-  return (await run(() => changePassword(user.id, current, password))) ?? done("/profile?ok=1");
+  return (await run(() => changePassword(user.id, current, password))) ?? done("/profile", "Password changed. Your other sessions have been closed.");
 }
 
 // --- Income, expenses ---
@@ -288,10 +298,11 @@ export async function createEntryAction(_: FormState, fd: FormData): Promise<For
   const back = str(fd, "back");
   const failure = await run(() => createEntry(user.householdId, user.id, { ...input, idempotencyKey: idempotencyKey(fd) }));
   if (failure) return failure;
-  if (back === "dashboard") done("/dashboard");
+  const added = input.kind === "INCOME" ? "Income added." : "Expense added.";
+  if (back === "dashboard") return done("/dashboard", added);
   // Back to the budget whose period contains the transaction's date.
   const budget = back === "budget" ? await prisma.budget.findFirst({ where: { householdId: user.householdId, startsOn: { lte: input.occurredOn }, endsOn: { gte: input.occurredOn } }, select: { id: true } }) : null;
-  return done(back === "budget" ? (budget ? `/budget?b=${encodeURIComponent(budget.id)}` : "/budget") : `/transactions?m=${formatMonth(input.occurredOn)}`);
+  return done(back === "budget" ? (budget ? `/budget?b=${encodeURIComponent(budget.id)}` : "/budget") : `/transactions?m=${formatMonth(input.occurredOn)}`, added);
 }
 
 export async function updateTransactionAction(_: FormState, fd: FormData): Promise<FormState> {
@@ -299,12 +310,12 @@ export async function updateTransactionAction(_: FormState, fd: FormData): Promi
   const errors: Errors = {};
   const input = entryFields(fd, errors);
   if (failed(errors)) return { fields: errors };
-  return (await run(() => updateEntry(householdId, str(fd, "id"), input))) ?? done(`/transactions?m=${formatMonth(input.occurredOn)}`);
+  return (await run(() => updateEntry(householdId, str(fd, "id"), input))) ?? done(`/transactions?m=${formatMonth(input.occurredOn)}`, "Transaction updated.");
 }
 
 export async function deleteTransactionAction(_: FormState, fd: FormData): Promise<FormState> {
   const { householdId } = await requireUser();
-  return (await run(() => deleteTransaction(householdId, str(fd, "id")))) ?? done("/transactions");
+  return (await run(() => deleteTransaction(householdId, str(fd, "id")))) ?? done("/transactions", "Transaction deleted.");
 }
 
 /** Savings deposit: an expense in the savings category (deducted from income), shared unless unchecked. */
@@ -315,7 +326,7 @@ export async function addSavingAction(_: FormState, fd: FormData): Promise<FormS
   const paidById = str(fd, "paidById");
   if (!paidById) errors.paidById ??= "Required field.";
   if (failed(errors)) return { fields: errors };
-  return (await run(() => addSaving(user.householdId, user.id, { amount, occurredOn, paidById, note: noteField(fd), shared: sharedField(fd), idempotencyKey: idempotencyKey(fd) }))) ?? done(`/savings?m=${formatMonth(occurredOn)}`);
+  return (await run(() => addSaving(user.householdId, user.id, { amount, occurredOn, paidById, note: noteField(fd), shared: sharedField(fd), idempotencyKey: idempotencyKey(fd) }))) ?? done(`/savings?m=${formatMonth(occurredOn)}`, "Savings deposit recorded.");
 }
 
 // --- Categories (catalogue reserved to admins) ---
@@ -337,7 +348,7 @@ export async function createCategoryAction(_: FormState, fd: FormData): Promise<
   if (kind !== "INCOME" && kind !== "EXPENSE") errors.kind ??= "Choose expense or income.";
   const input = { ...categoryFields(fd, errors), kind: kind as CategoryKind, parentId: str(fd, "parentId") || null };
   if (failed(errors)) return { fields: errors };
-  return (await run(() => createCategory(admin.householdId, input))) ?? done("/categories");
+  return (await run(() => createCategory(admin.householdId, input))) ?? done("/categories", "Category created.");
 }
 
 export async function updateCategoryAction(_: FormState, fd: FormData): Promise<FormState> {
@@ -345,23 +356,24 @@ export async function updateCategoryAction(_: FormState, fd: FormData): Promise<
   const errors: Errors = {};
   const input = categoryFields(fd, errors);
   if (failed(errors)) return { fields: errors };
-  return (await run(() => updateCategory(admin.householdId, str(fd, "id"), input))) ?? done("/categories");
+  return (await run(() => updateCategory(admin.householdId, str(fd, "id"), input))) ?? done("/categories", "Category updated.");
 }
 
 export async function archiveCategoryAction(_: FormState, fd: FormData): Promise<FormState> {
   const admin = await requireAdmin();
-  return (await run(() => setCategoryArchived(admin.householdId, str(fd, "id"), str(fd, "restore") !== "1"))) ?? done("/categories");
+  const restore = str(fd, "restore") === "1";
+  return (await run(() => setCategoryArchived(admin.householdId, str(fd, "id"), !restore))) ?? done("/categories", restore ? "Category restored." : "Category archived.");
 }
 
 export async function deleteCategoryAction(_: FormState, fd: FormData): Promise<FormState> {
   const admin = await requireAdmin();
-  return (await run(() => deleteCategory(admin.householdId, str(fd, "id")))) ?? done("/categories");
+  return (await run(() => deleteCategory(admin.householdId, str(fd, "id")))) ?? done("/categories", "Category deleted.");
 }
 
 export async function addDefaultCategoriesAction(): Promise<FormState> {
   const admin = await requireAdmin();
   await addDefaultCategories(admin.householdId);
-  done("/categories");
+  return done("/categories", "Default categories added.");
 }
 
 // --- Budgets: a period with an opening and a closing date (no transaction is changed here) ---
@@ -396,7 +408,7 @@ export async function createBudgetAction(_: FormState, fd: FormData): Promise<Fo
     incomes.push({ label, amount, categoryId: String(cats[k] ?? "") || null });
   }
   let id = "";
-  return (await run(async () => (id = (await createBudget(user.householdId, period, labels.length ? incomes : undefined)).id))) ?? done(`/budget?b=${encodeURIComponent(id)}`);
+  return (await run(async () => (id = (await createBudget(user.householdId, period, labels.length ? incomes : undefined)).id))) ?? done(`/budget?b=${encodeURIComponent(id)}`, "Budget created.");
 }
 
 /** Changes the opening and closing dates of a budget. */
@@ -406,13 +418,13 @@ export async function updateBudgetPeriodAction(_: FormState, fd: FormData): Prom
   const errors: Errors = {};
   const period = periodFields(fd, errors);
   if (failed(errors)) return { fields: errors };
-  return (await run(() => setBudgetPeriod(user.householdId, id, period))) ?? done(`/budget?b=${encodeURIComponent(id)}&ok=1`);
+  return (await run(() => setBudgetPeriod(user.householdId, id, period))) ?? done(`/budget?b=${encodeURIComponent(id)}`, "Budget dates updated.");
 }
 
 /** Deletes a budget and its lines; transactions are kept (they belong to a period by date only). */
 export async function deleteBudgetAction(_: FormState, fd: FormData): Promise<FormState> {
   const user = await requireUser();
-  return (await run(() => deleteBudget(user.householdId, str(fd, "budgetId")))) ?? done("/budget");
+  return (await run(() => deleteBudget(user.householdId, str(fd, "budgetId")))) ?? done("/budget", "Budget deleted.");
 }
 
 /** Fields of a row `<prefix>label`, `<prefix>amount`…; empty amount = 0. */
@@ -462,7 +474,9 @@ export async function budgetAction(_: FormState, fd: FormData): Promise<FormStat
     if (op.startsWith("move:")) await moveItem(user.householdId, budgetId, op.slice(op.indexOf(":", 5) + 1), op.startsWith("move:up:") ? "up" : "down");
     if (added) await addItem(user.householdId, budgetId, added);
   });
-  return error ?? done(`/budget?b=${encodeURIComponent(budgetId)}&ok=1`);
+  const message = op.startsWith("status:") ? (op.endsWith("VALIDATED") ? "Budget validated." : "Budget reopened as a draft.")
+    : op.startsWith("remove:") ? "Line removed." : op.startsWith("add:") ? "Line added." : op.startsWith("move:") ? undefined : "Budget saved.";
+  return error ?? done(`/budget?b=${encodeURIComponent(budgetId)}`, message);
 }
 
 /** Import of an exported file (`file`): the file's budget period becomes identical to the source database's.
@@ -473,7 +487,7 @@ export async function importBudgetAction(_: FormState, fd: FormData): Promise<Fo
   if (!(file instanceof File) || !file.size) return { error: "Choose an exported file (.json)." };
   if (file.size > 1_000_000) return { error: "File too large (1 MB maximum)." }; // Server Actions limit
   let id: string | null = null;
-  return (await run(async () => (id = await importBudget(user.householdId, parseBudgetFile(await file.text()))))) ?? done(id ? `/budget?b=${encodeURIComponent(id)}&ok=1` : "/budget");
+  return (await run(async () => (id = await importBudget(user.householdId, parseBudgetFile(await file.text()))))) ?? done(id ? `/budget?b=${encodeURIComponent(id)}` : "/budget", "Budget imported.");
 }
 
 // --- Fixed charges ---
@@ -500,7 +514,7 @@ export async function createChargeAction(_: FormState, fd: FormData): Promise<Fo
   const errors: Errors = {};
   const input = chargeFields(fd, errors);
   if (failed(errors)) return { fields: errors };
-  return (await run(() => createCharge(householdId, input))) ?? done("/charges");
+  return (await run(() => createCharge(householdId, input))) ?? done("/charges", "Charge created.");
 }
 
 export async function updateChargeAction(_: FormState, fd: FormData): Promise<FormState> {
@@ -508,12 +522,12 @@ export async function updateChargeAction(_: FormState, fd: FormData): Promise<Fo
   const errors: Errors = {};
   const input = chargeFields(fd, errors);
   if (failed(errors)) return { fields: errors };
-  return (await run(() => updateCharge(householdId, str(fd, "id"), input))) ?? done("/charges");
+  return (await run(() => updateCharge(householdId, str(fd, "id"), input))) ?? done("/charges", "Charge updated.");
 }
 
 export async function deleteChargeAction(_: FormState, fd: FormData): Promise<FormState> {
   const { householdId } = await requireUser();
-  return (await run(() => deleteCharge(householdId, str(fd, "id")))) ?? done("/charges");
+  return (await run(() => deleteCharge(householdId, str(fd, "id")))) ?? done("/charges", "Charge deleted.");
 }
 
 /** Marks a charge paid for the month: creates the actual expense (entered amount and date, paid by the user). */
@@ -527,7 +541,7 @@ export async function payChargeAction(_: FormState, fd: FormData): Promise<FormS
   if (failed(errors)) return { fields: errors };
   // Allow-list: only the fixed value "calendar" changes the return page.
   return (await run(() => payCharge(user.householdId, user.id, str(fd, "id"), month, amount, occurredOn)))
-    ?? done(`${str(fd, "back") === "calendar" ? "/calendar" : "/charges"}?m=${formatMonth(month)}`);
+    ?? done(`${str(fd, "back") === "calendar" ? "/calendar" : "/charges"}?m=${formatMonth(month)}`, "Payment recorded.");
 }
 
 // --- Loans ---
@@ -574,7 +588,7 @@ export async function createLoanAction(_: FormState, fd: FormData): Promise<Form
   const input = loanFields(fd, errors);
   if (failed(errors)) return { fields: errors };
   let id = "";
-  return (await run(async () => (id = (await createLoan(householdId, input)).id))) ?? done(`/loans/${id}`);
+  return (await run(async () => (id = (await createLoan(householdId, input)).id))) ?? done(`/loans/${id}`, "Loan created.");
 }
 
 export async function updateLoanAction(_: FormState, fd: FormData): Promise<FormState> {
@@ -583,12 +597,12 @@ export async function updateLoanAction(_: FormState, fd: FormData): Promise<Form
   const errors: Errors = {};
   const input = loanFields(fd, errors);
   if (failed(errors)) return { fields: errors };
-  return (await run(() => updateLoan(householdId, id, input))) ?? done(`/loans/${id}`);
+  return (await run(() => updateLoan(householdId, id, input))) ?? done(`/loans/${id}`, "Loan updated.");
 }
 
 export async function deleteLoanAction(_: FormState, fd: FormData): Promise<FormState> {
   const { householdId } = await requireUser();
-  return (await run(() => deleteLoan(householdId, str(fd, "id")))) ?? done("/loans");
+  return (await run(() => deleteLoan(householdId, str(fd, "id")))) ?? done("/loans", "Loan deleted.");
 }
 
 /** Early repayment: creates the actual expense (loan category, paid by the user). */
@@ -601,7 +615,7 @@ export async function prepayLoanAction(_: FormState, fd: FormData): Promise<Form
   const mode = str(fd, "mode");
   if (mode !== "REDUCE_TERM" && mode !== "REDUCE_PAYMENT") errors.mode ??= "Choose a mode.";
   if (failed(errors)) return { fields: errors };
-  return (await run(() => prepay(user.householdId, user.id, id, amount, occurredOn, mode as "REDUCE_TERM", idempotencyKey(fd)))) ?? done(`/loans/${id}`);
+  return (await run(() => prepay(user.householdId, user.id, id, amount, occurredOn, mode as "REDUCE_TERM", idempotencyKey(fd)))) ?? done(`/loans/${id}`, "Early repayment recorded.");
 }
 
 // --- Reports (nothing is written to the budget or transactions without an explicit click) ---
@@ -615,7 +629,7 @@ export async function analyzeAction(_: FormState, fd: FormData): Promise<FormSta
   const kind = str(fd, "kind") === "MONTHLY" ? "MONTHLY" : "DAILY";
   const budgetId = str(fd, "budgetId") || undefined;
   let id = "";
-  return (await run(async () => (id = (await requestReport(user, kind, parseDay(todayIn(user.household.timezone))!, "MANUAL", { provider, budgetId, locale: (await getI18n()).locale })).id))) ?? done(`/reports?id=${encodeURIComponent(id)}`);
+  return (await run(async () => (id = (await requestReport(user, kind, parseDay(todayIn(user.household.timezone))!, "MANUAL", { provider, budgetId, locale: (await getI18n()).locale })).id))) ?? done(`/reports?id=${encodeURIComponent(id)}`, "Report queued. It will be ready in a moment.", { type: "info" });
 }
 
 /** Preparing a budget: proposed split of what's left over the variable expenses. */
@@ -624,7 +638,7 @@ export async function planAction(_: FormState, fd: FormData): Promise<FormState>
   const budgetId = str(fd, "budgetId");
   if (!budgetId) return { error: "Item not found." };
   let id = "";
-  return (await run(async () => (id = (await requestReport(user, "PLAN", parseDay(todayIn(user.household.timezone))!, "MANUAL", { budgetId, locale: (await getI18n()).locale })).id))) ?? done(`/reports?id=${encodeURIComponent(id)}`);
+  return (await run(async () => (id = (await requestReport(user, "PLAN", parseDay(todayIn(user.household.timezone))!, "MANUAL", { budgetId, locale: (await getI18n()).locale })).id))) ?? done(`/reports?id=${encodeURIComponent(id)}`, "Budget proposal queued. It will be ready in a moment.", { type: "info" });
 }
 
 export async function applyPlanAction(_: FormState, fd: FormData): Promise<FormState> {
@@ -637,16 +651,16 @@ export async function applyPlanAction(_: FormState, fd: FormData): Promise<FormS
     if (amount === null || amount < 0 || edited.has(key.slice(11))) return { error: "Include every line and allocate exactly the available amount." };
     edited.set(key.slice(11), amount);
   }
-  return (await run(async () => (n = await applyPlan(user, id, edited.size ? edited : undefined)))) ?? done(`/reports?id=${encodeURIComponent(id)}&lines=${n}`);
+  return (await run(async () => (n = await applyPlan(user, id, edited.size ? edited : undefined)))) ?? done(`/reports?id=${encodeURIComponent(id)}`, "Allocation applied: {n} budget line(s) updated.", { vars: { n } });
 }
 
 export async function retryReportAction(_: FormState, fd: FormData): Promise<FormState> {
   const user = await requireUser();
   const id = str(fd, "reportId");
-  return (await run(() => retryReport(user, id))) ?? done(`/reports?id=${encodeURIComponent(id)}`);
+  return (await run(() => retryReport(user, id))) ?? done(`/reports?id=${encodeURIComponent(id)}`, "Report queued again.", { type: "info" });
 }
 export async function undoPlanAction(_: FormState, fd: FormData): Promise<FormState> {
   const user = await requireUser();
   const id = str(fd, "reportId");
-  return (await run(() => undoPlan(user, id))) ?? done(`/reports?id=${encodeURIComponent(id)}&undone=1`);
+  return (await run(() => undoPlan(user, id))) ?? done(`/reports?id=${encodeURIComponent(id)}`, "The previous allocation has been restored.");
 }

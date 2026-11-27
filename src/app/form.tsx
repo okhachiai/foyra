@@ -2,6 +2,7 @@
 
 import { cloneElement, createContext, isValidElement, useActionState, useContext, useEffect, useId, useRef, useState, useTransition, type ReactElement, type ReactNode } from "react";
 import { Icon } from "@/components/ui/icon";
+import { useToast } from "@/components/ui/toaster";
 import { useI18n } from "./i18n";
 
 export type FormState = { error?: string; notice?: string; fields?: Record<string, string> };
@@ -29,7 +30,13 @@ export function ActionForm({ action, children, className, confirm, pendingNotice
     }
   }, {});
   const { t } = useI18n();
-  const tr = (msg: string) => msg.split("\n").map((line) => t(line)).join("\n");
+  const toast = useToast();
+  // One toast per server answer: a business error or a notice as such; bare field errors = a warning pointing at the fields.
+  useEffect(() => {
+    if (state.error) toast.error(state.error);
+    else if (state.fields && Object.keys(state.fields).length) toast.warning("Check the highlighted fields and try again.");
+    if (state.notice) toast.success(state.notice);
+  }, [state, toast]);
   const [pending, startTransition] = useTransition();
   const [ask, setAsk] = useState<Ask | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -53,8 +60,6 @@ export function ActionForm({ action, children, className, confirm, pendingNotice
           setAsk({ text, data, label: submitter?.textContent?.trim() || t("Confirm"), danger: !!submitter?.classList.contains("danger") });
         }}
       >
-        {state.error && <p className="alert danger error whitespace-pre-line" role="alert"><Icon name="alert" className="mt-0.5 size-4 shrink-0" />{tr(state.error)}</p>}
-        {state.notice && <p className="alert success whitespace-pre-line" role="status"><Icon name="shield" className="mt-0.5 size-4 shrink-0" />{tr(state.notice)}</p>}
         <fieldset disabled={pending}>{children}</fieldset>
         {pending && pendingNotice && (
           <p className="m-0 flex items-center gap-2 text-sm text-muted" role="status">

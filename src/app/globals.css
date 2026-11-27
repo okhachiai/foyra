@@ -784,6 +784,39 @@ form:has(small.error) > p.error { display: none; }
   .who { min-width: var(--tap); min-height: var(--tap); justify-content: center; }
 }
 
+/* Toasts : succès / avertissement / erreur / info. Entrée en ressort depuis le bord, sortie qui replie la pile, barre de temps (pause au survol). */
+.toasts { --dx: 1; margin: 0; padding: 0; border: 0; background: none; overflow: visible; inset-block-start: auto; inset-inline-start: auto; position: fixed; z-index: 100; inset-block-end: max(1rem, env(safe-area-inset-bottom)); inset-inline-end: max(1rem, env(safe-area-inset-right)); display: flex; flex-direction: column; gap: 0.5rem; width: min(25rem, calc(100vw - 2rem)); pointer-events: none; }
+.toasts:not(:popover-open) { display: none; }
+[dir="rtl"] .toasts { --dx: -1; }
+.toast { --tone: var(--accent); --tone-ink: var(--accent-ink); --tone-bg: var(--accent-tint);
+  position: relative; overflow: hidden; display: flex; align-items: flex-start; gap: 0.75rem; max-height: 14rem; padding: 0.75rem 0.5rem 0.875rem 0.75rem; pointer-events: auto;
+  color: var(--text); background: var(--surface); border: 1px solid color-mix(in srgb, var(--tone) 38%, var(--border)); border-radius: var(--r-lg); box-shadow: var(--shadow-pop);
+  animation: toast-in 0.42s cubic-bezier(0.2, 0.9, 0.25, 1.12) both; }
+.toast.success { --tone: var(--accent); --tone-ink: var(--accent-ink); --tone-bg: var(--accent-tint); }
+.toast.error { --tone: var(--expense); --tone-ink: var(--neg); --tone-bg: var(--expense-tint); }
+.toast.warning { --tone: var(--warning); --tone-ink: var(--warn); --tone-bg: var(--warn-tint); }
+.toast.info { --tone: var(--info); --tone-ink: var(--info-ink); --tone-bg: var(--info-tint); }
+.toast.leaving { animation: toast-out 0.22s ease-in both; pointer-events: none; }
+.toast-icon { display: grid; place-items: center; flex-shrink: 0; width: 1.75rem; height: 1.75rem; color: var(--tone-ink); background: var(--tone-bg); border-radius: 50%; animation: toast-pop 0.5s 0.12s cubic-bezier(0.2, 0.9, 0.25, 1.4) both; }
+.toast-icon svg { width: 1rem; height: 1rem; }
+.toast-icon path[pathLength] { stroke-dasharray: 1; animation: toast-draw 0.4s 0.22s ease-out both; }
+.toast-text { flex: 1; min-width: 0; margin: 0; padding-block: 0.2rem; font-size: var(--text-small); line-height: var(--text-small--line-height); font-weight: 600; white-space: pre-line; overflow-wrap: anywhere; }
+.toast-close { display: grid; place-items: center; flex-shrink: 0; width: 1.75rem; min-height: 1.75rem; height: 1.75rem; padding: 0; color: var(--muted); background: none; border: 0; border-radius: var(--r-sm); box-shadow: none; transform: none; }
+.toast-close:hover { color: var(--heading); background: var(--surface-secondary); transform: none; }
+.toast-close svg { width: 0.875rem; height: 0.875rem; }
+.toast-bar { position: absolute; inset-inline: 0; inset-block-end: 0; height: 3px; background: var(--tone); opacity: 0.6; transform-origin: left; animation: toast-bar linear forwards; }
+[dir="rtl"] .toast-bar { transform-origin: right; }
+.toast:hover .toast-bar, .toast:focus-within .toast-bar { animation-play-state: paused; }
+@keyframes toast-in { from { opacity: 0; transform: translate3d(calc(var(--dx) * 1.75rem), 0.5rem, 0) scale(0.94); } }
+@keyframes toast-out { to { opacity: 0; max-height: 0; padding-block: 0; margin-block-end: -0.5rem; border-width: 0; transform: translate3d(calc(var(--dx) * 1.25rem), 0, 0) scale(0.96); } }
+@keyframes toast-pop { from { transform: scale(0.4); opacity: 0; } }
+@keyframes toast-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes toast-bar { to { transform: scaleX(0); } }
+@media (max-width: 47.99rem) {
+  .toasts { inset-inline: 1rem; inset-block-end: calc(5rem + env(safe-area-inset-bottom)); width: auto; }
+}
+@media (prefers-reduced-motion: reduce) { .toast-bar { display: none; } }
+
 /* Mouvement réduit : plus de transitions ni d'entrées, mais « chargement en cours » reste signalé (pulsation lente, sans rotation). */
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { transition: none !important; animation: none !important; }

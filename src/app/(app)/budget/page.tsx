@@ -44,9 +44,9 @@ type Budget = NonNullable<Awaited<ReturnType<typeof getBudgetById>>>;
 const STATE_BADGE = { upcoming: ["info", "Upcoming"], open: ["success", "Open"], closed: ["muted", "Closed"] } as const;
 type Line = Budget["tree"][number]["children"][number];
 
-export default async function BudgetPage({ searchParams }: { searchParams: Promise<{ b?: string; new?: string; ok?: string }> }) {
+export default async function BudgetPage({ searchParams }: { searchParams: Promise<{ b?: string; new?: string }> }) {
   const user = await requireUser();
-  const { b, ok, new: opening } = await searchParams;
+  const { b, new: opening } = await searchParams;
   const { t, intl } = await getI18n();
   const today = todayIn(user.household.timezone);
   const todayDate = parseDay(today)!;
@@ -356,7 +356,6 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
           )}
         </ActionForm>,
       )}
-      {ok && <p role="status" className="alert success mb-4"><Icon name="shield" className="mt-0.5 size-4 shrink-0" />{t("Budget saved.")}</p>}
 
       <Card className="mb-4">
         <SectionHeader title={t("Period")} subtitle={state === "closed" ? t("Closed. Move the closing date to reopen it.") : state === "upcoming" ? t("Not opened yet.") : t("Open: transactions dated within the period count here.")} />
