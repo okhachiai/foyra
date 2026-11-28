@@ -157,7 +157,6 @@ All configuration goes through `.env` (see the commented [`.env.example`](.env.e
 | `APP_URL` | empty | Public URL behind a reverse proxy. Read at build time. |
 | `COOKIE_SECURE` | derived from `APP_URL` | Forces the "Secure" cookie flag (`true` / `false`). |
 | `SETUP_TOKEN` | random | Token required by `/setup`. Empty: generated and printed in the logs. |
-| `LLM_ALLOWED_HOSTS` | empty | Allowed hosts for a local model (`name:port`, comma-separated). Empty: local model disabled. |
 | `LLM_KEY_SECRET` | empty | AES-256-GCM key used to encrypt API keys stored in the database (`openssl rand -hex 32`). **Never change it afterwards.** |
 | `CRON_TOKEN` | empty | Shared token for app, worker and cron, **hexadecimal** (`openssl rand -hex 32`). Required for queued AI reports. |
 | `REPORT_CRON` | `0 20 * * *` | Automatic report schedule (Europe/Paris time zone). |
@@ -219,7 +218,7 @@ This feature is **optional**: with no provider configured, the app works normall
 A report (today's expenses, budget allocation, schedule, advice) is generated on demand or every evening. Providers are configured in the app (admin), under **Settings → AI**:
 
 - **Claude**: API key and model.
-- **Local OpenAI-compatible model** (Ollama, LM Studio…): URL, model, optional key. The host must be listed in `LLM_ALLOWED_HOSTS` (e.g. `host.docker.internal:11434`), so that an admin cannot make the server call an arbitrary internal address.
+- **Local OpenAI-compatible model** (Ollama, LM Studio…): URL, model, optional key. Any http(s) host is accepted (local IP, domain).
 
 **Reliable generation**: manual requests are queued in PostgreSQL and processed by the `worker` service. Set the same `CRON_TOKEN` on app and worker, then start both (`docker compose up -d --build app worker cron`). You can leave the report page while generation runs. Duplicate requests reuse their report; only one manual report per household can be queued or running. A household can create up to twenty reports per rolling twenty-four hours. Failed reports can be retried up to three processing attempts. A worker restart recovers unfinished work after its thirty-minute lease expires.
 

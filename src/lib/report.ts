@@ -6,7 +6,7 @@ import { prisma, type Db } from "./db";
 import { formatDay, isCode, LedgerError, NotFoundError, parseDay, todayIn } from "./ledger";
 import { addMonths } from "./amortization";
 import { addDays, periodDay, periodDays, periodRange, type Period } from "./period";
-import { complete, LlmError, pickProvider, DEFAULT_CLAUDE_MODEL, type LlmConfig } from "./llm";
+import { complete, LlmError, pickProvider, DEFAULT_CLAUDE_MODEL, DEFAULT_GEMINI_MODEL, type LlmConfig } from "./llm";
 import { DEFAULT_LOCALE, toLocale, INTL, type Locale } from "./i18n";
 
 type Kind = "INCOME" | "EXPENSE";
@@ -374,8 +374,8 @@ export async function requestReport(viewer: Viewer, kind: ReportKind, today: Dat
   if (!provider) throw new LedgerError("No LLM provider configured.");
   const { budgetId, input } = await buildInput(viewer.householdId, kind, today, opts.budgetId);
   const locale = opts.locale ?? toLocale(config.aiLocale);
-  const model = provider === "CLAUDE" ? config.claudeModel || DEFAULT_CLAUDE_MODEL : config.localLlmModel!;
-  const requestKey = trigger === "AUTO" ? `auto:${viewer.householdId}:${formatDay(today)}:${kind}` : createHash("sha256").update(JSON.stringify([viewer.householdId, viewer.id, kind, provider, model, config.claudeApiKey, config.localLlmApiKey, config.localLlmUrl, config.aiMinimizeData, locale, input])).digest("hex");
+  const model = provider === "CLAUDE" ? config.claudeModel || DEFAULT_CLAUDE_MODEL : provider === "GEMINI" ? config.geminiModel || DEFAULT_GEMINI_MODEL : config.localLlmModel!;
+  const requestKey = trigger === "AUTO" ? `auto:${viewer.householdId}:${formatDay(today)}:${kind}` : createHash("sha256").update(JSON.stringify([viewer.householdId, viewer.id, kind, provider, model, config.claudeApiKey, config.geminiApiKey, config.localLlmApiKey, config.localLlmUrl, config.aiMinimizeData, locale, input])).digest("hex");
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "Household" WHERE "id" = ${viewer.householdId} FOR UPDATE`;
     const existing = trigger === "AUTO" ? await tx.report.findFirst({ where: { householdId: viewer.householdId, day: today, kind, trigger } }) : await tx.report.findUnique({ where: { requestKey } });
@@ -395,7 +395,7 @@ export async function processNextReport(): Promise<boolean> {
   if (!jobs.length) return false;
   const r = await prisma.report.findUniqueOrThrow({ where: { id: jobs[0].id }, include: { household: true } });
   try {
-    const config = { ...r.household, aiMinimizeData: r.minimizeData, localLlmUrl: r.destination ?? r.household.localLlmUrl, ...(r.provider === "CLAUDE" ? { claudeModel: r.model } : { localLlmModel: r.model }) };
+    const config = { ...r.household, aiMinimizeData: r.minimizeData, localLlmUrl: r.destination ?? r.household.localLlmUrl, ...(r.provider === "CLAUDE" ? { claudeModel: r.model } : r.provider === "GEMINI" ? { geminiModel: r.model } : { localLlmModel: r.model }) };
     const result = await ask(r.provider, config, r.kind, r.input as Input, toLocale(r.locale));
     await prisma.report.updateMany({ where: { id: r.id, status: "RUNNING", attempts: r.attempts }, data: { model: result.model || r.model, status: result.error ? "ERROR" : "READY", error: result.error, output: result.output ?? Prisma.DbNull, finishedAt: new Date(), inputTokens: result.inputTokens === undefined ? undefined : (r.inputTokens ?? 0) + result.inputTokens, outputTokens: result.outputTokens === undefined ? undefined : (r.outputTokens ?? 0) + result.outputTokens } });
   } catch {

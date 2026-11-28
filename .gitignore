@@ -21,3 +21,4 @@ security-audit/
 
 # BMAD tooling (installed locally)
 _bmad/
+.rtk/

@@ -41,22 +41,24 @@ const EMPTY = "LLM provider: empty response", TRUNCATED = "LLM provider: truncat
 
 type Messages = { system: string; user: string; retry?: { previous: string; error: string } };
 
-export const PROVIDER_LABELS: Record<LlmProvider, string> = { CLAUDE: "Claude (Anthropic)", LOCAL: "Local model" };
+export const PROVIDER_LABELS: Record<LlmProvider, string> = { CLAUDE: "Claude (Anthropic)", GEMINI: "Gemini (Google)", LOCAL: "Local model" };
 
 /** Réglages LLM du foyer, saisis dans Paramètres. */
-export type LlmConfig = Pick<Household, "llmProvider" | "claudeApiKey" | "claudeModel" | "localLlmUrl" | "localLlmModel" | "localLlmApiKey">;
+export type LlmConfig = Pick<Household, "llmProvider" | "claudeApiKey" | "claudeModel" | "geminiApiKey" | "geminiModel" | "localLlmUrl" | "localLlmModel" | "localLlmApiKey">;
 
 export const DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-5";
+export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
 
 /** Fournisseurs dont les réglages sont renseignés. */
 export function configuredProviders(c: LlmConfig): LlmProvider[] {
   const p: LlmProvider[] = [];
   if (c.claudeApiKey) p.push("CLAUDE");
+  if (c.geminiApiKey) p.push("GEMINI");
   if (c.localLlmUrl && c.localLlmModel) p.push("LOCAL");
   return p;
 }
 
-/** Préférence du foyer si configurée, sinon le premier configuré (Claude puis local), sinon rien. */
+/** Préférence du foyer si configurée, sinon le premier configuré (Claude, Gemini, puis local), sinon rien. */
 export function pickProvider(c: LlmConfig): LlmProvider | null {
   const ok = configuredProviders(c);
   return c.llmProvider && ok.includes(c.llmProvider) ? c.llmProvider : (ok[0] ?? null);
@@ -125,21 +127,32 @@ async function post(url: string, headers: Record<string, string>, body: unknown,
 }
 
 const CLAUDE_URL = "https://api.anthropic.com/v1/messages";
+const geminiUrl = (model: string) => `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 const claudeHeaders = (c: LlmConfig) => ({ "x-api-key": openSecret(c.claudeApiKey) ?? "", "anthropic-version": "2023-06-01" });
-/**
- * Anti-SSRF : l'URL du modèle local est saisie par un ADMIN du foyer, l'hôte (nom:port) doit figurer dans LLM_ALLOWED_HOSTS,
- * liste fixée par l'opérateur. Vide = modèle local désactivé.
- */
-export function localHostAllowed(url: string) {
-  const allowed = (process.env.LLM_ALLOWED_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean);
-  return URL.canParse(url) && allowed.includes(new URL(url).host);
-}
 const localUrl = (c: LlmConfig) => {
   const base = (c.localLlmUrl ?? "").replace(/\/+$/, "");
-  if (!localHostAllowed(base)) throw new LlmError("Local model: host not allowed (LLM_ALLOWED_HOSTS).");
+  if (!URL.canParse(base)) throw new LlmError("Local model: invalid URL.");
   return `${base}/v1/chat/completions`;
 };
 const localHeaders = (c: LlmConfig): Record<string, string> => (c.localLlmApiKey ? { Authorization: `Bearer ${openSecret(c.localLlmApiKey)}` } : {});
+
+/** Modèles que la clé peut utiliser, tels que listés par le fournisseur (Claude, Gemini). */
+export async function listModels(provider: "CLAUDE" | "GEMINI", apiKey: string): Promise<string[]> {
+  const url = provider === "CLAUDE" ? "https://api.anthropic.com/v1/models?limit=1000" : "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000";
+  const headers: Record<string, string> = provider === "CLAUDE" ? { "x-api-key": apiKey, "anthropic-version": "2023-06-01" } : { "x-goog-api-key": apiKey };
+  let res: Response;
+  try {
+    res = await fetch(url, { headers, redirect: "error", signal: AbortSignal.timeout(15_000) });
+  } catch (e) {
+    throw networkError(e, url);
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw httpError(res.status, String(typeof data?.error === "string" ? data.error : (data?.error?.message ?? "")));
+  const ids: string[] = provider === "CLAUDE"
+    ? (data?.data ?? []).map((m: { id: string }) => m.id)
+    : (data?.models ?? []).filter((m: { supportedGenerationMethods?: string[] }) => m.supportedGenerationMethods?.includes("generateContent")).map((m: { name: string }) => m.name.replace(/^models\//, ""));
+  return ids.filter(Boolean).sort();
+}
 
 /** Verify the same structured-output capability required by real reports. */
 export async function testConnection(provider: LlmProvider, c: LlmConfig): Promise<string> {
@@ -153,8 +166,8 @@ export async function testConnection(provider: LlmProvider, c: LlmConfig): Promi
 /** Encrypt legacy plaintext keys with compare-and-set, without exposing them or overwriting newer settings. */
 export async function encryptLegacyKeys() {
   if (!secretStorageReady()) return;
-  const households = await prisma.household.findMany({ where: { OR: [{ claudeApiKey: { not: null } }, { localLlmApiKey: { not: null } }] }, select: { id: true, claudeApiKey: true, localLlmApiKey: true } });
-  for (const h of households) for (const field of ["claudeApiKey", "localLlmApiKey"] as const) {
+  const households = await prisma.household.findMany({ where: { OR: [{ claudeApiKey: { not: null } }, { geminiApiKey: { not: null } }, { localLlmApiKey: { not: null } }] }, select: { id: true, claudeApiKey: true, geminiApiKey: true, localLlmApiKey: true } });
+  for (const h of households) for (const field of ["claudeApiKey", "geminiApiKey", "localLlmApiKey"] as const) {
     const value = h[field];
     if (value && !value.startsWith(SEALED)) await prisma.household.updateMany({ where: { id: h.id, [field]: value }, data: { [field]: sealSecret(value) } });
   }
@@ -181,6 +194,25 @@ export async function complete(provider: LlmProvider, c: LlmConfig, messages: Me
     const block = Array.isArray(data?.content) ? data.content.find((b: { type?: string }) => b?.type === "tool_use") : undefined;
     if (!block) throw new LlmError(EMPTY);
     return { model, text: JSON.stringify(block.input), ...(data.usage && { inputTokens: data.usage.input_tokens, outputTokens: data.usage.output_tokens }) };
+  }
+  if (provider === "GEMINI") {
+    const model = c.geminiModel || DEFAULT_GEMINI_MODEL;
+    const data = await post(
+      geminiUrl(model),
+      { "x-goog-api-key": openSecret(c.geminiApiKey) ?? "" },
+      {
+        systemInstruction: { parts: [{ text: messages.system }] },
+        contents: turns(messages).map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
+        generationConfig: { maxOutputTokens: options.maxTokens ?? 8192, responseMimeType: "application/json", responseJsonSchema: schema },
+      },
+      options.timeout ?? 120_000,
+    );
+    const cand = Array.isArray(data?.candidates) ? data.candidates[0] : undefined;
+    if (cand?.finishReason === "MAX_TOKENS") throw new LlmError(TRUNCATED);
+    // Les parties « thought » (modèles à raisonnement) ne font pas partie de la réponse.
+    const text = (cand?.content?.parts ?? []).filter((p: { thought?: boolean }) => !p?.thought).map((p: { text?: string }) => p?.text ?? "").join("");
+    if (!text.trim()) throw new LlmError(EMPTY);
+    return { model, text, ...(data.usageMetadata && { inputTokens: data.usageMetadata.promptTokenCount, outputTokens: data.usageMetadata.candidatesTokenCount }) };
   }
   const model = c.localLlmModel ?? "";
   const data = await post(

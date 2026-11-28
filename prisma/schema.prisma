@@ -26,6 +26,7 @@ enum BudgetSource {
 // Fournisseur LLM du rapport mensuel (clés et URL réglées par foyer dans Paramètres).
 enum LlmProvider {
   CLAUDE
+  GEMINI
   LOCAL
 }
 
@@ -64,9 +65,11 @@ model Household {
   timezone     String       @default("Europe/Paris")
   budgetSource BudgetSource @default(PREVIOUS)
   llmProvider  LlmProvider? // préférence pour le rapport ; null = premier fournisseur configuré
-  // Réglages LLM : un fournisseur n'est proposé que si ses champs sont renseignés (Claude : clé ; local : URL + modèle).
+  // Réglages LLM : un fournisseur n'est proposé que si ses champs sont renseignés (Claude, Gemini : clé ; local : URL + modèle).
   claudeApiKey   String?
   claudeModel    String?
+  geminiApiKey   String?
+  geminiModel    String?
   localLlmUrl    String? // compatible OpenAI, sans /v1
   localLlmModel  String?
   localLlmApiKey String?

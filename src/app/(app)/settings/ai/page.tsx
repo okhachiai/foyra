@@ -1,16 +1,17 @@
 import { requireAdmin } from "@/lib/auth";
-import { configuredProviders, DEFAULT_CLAUDE_MODEL, PROVIDER_LABELS, secretStorageReady } from "@/lib/llm";
+import { configuredProviders, DEFAULT_CLAUDE_MODEL, DEFAULT_GEMINI_MODEL, PROVIDER_LABELS, secretStorageReady } from "@/lib/llm";
 import { Badge } from "@/components/ui/badge";
 import { Card, SectionHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { updateLlmAction } from "@/app/actions";
 import { ActionForm, Field } from "@/app/form";
+import { ModelSelect } from "@/app/model-select";
 import { SettingsNav } from "@/app/nav";
 import { LOCALES, LOCALE_NAMES } from "@/lib/i18n";
 import { prisma } from "@/lib/db";
 import { getI18n } from "@/lib/i18n-server";
 
-/** AI report provider (Claude or a local model); administrators only. */
+/** AI report provider (Claude, Gemini or a local model); administrators only. */
 export default async function AiSettingsPage() {
   const admin = await requireAdmin();
   const { t } = await getI18n();
@@ -38,7 +39,7 @@ export default async function AiSettingsPage() {
             <Field name="llmProvider" label={t("Preferred provider")}>
               <select name="llmProvider" defaultValue={h.llmProvider ?? ""}>
                 <option value="">{t("Automatic (first configured)")}</option>
-                {(["CLAUDE", "LOCAL"] as const).map((p) => <option key={p} value={p}>{t(PROVIDER_LABELS[p])}</option>)}
+                {(["CLAUDE", "GEMINI", "LOCAL"] as const).map((p) => <option key={p} value={p}>{t(PROVIDER_LABELS[p])}</option>)}
               </select>
             </Field>
 
@@ -48,7 +49,16 @@ export default async function AiSettingsPage() {
             </Field>
             {h.claudeApiKey && <label className="check"><input type="checkbox" name="clear_claudeApiKey" />{t("Erase the Claude key")}</label>}
             <Field name="claudeModel" label={t("Model")} hint={t("Empty: {model}.", { model: DEFAULT_CLAUDE_MODEL })}>
-              <input name="claudeModel" maxLength={100} defaultValue={h.claudeModel ?? ""} placeholder={DEFAULT_CLAUDE_MODEL} />
+              <ModelSelect provider="CLAUDE" keyField="claudeApiKey" name="claudeModel" defaultValue={h.claudeModel ?? ""} fallback={DEFAULT_CLAUDE_MODEL} hasSavedKey={!!h.claudeApiKey} />
+            </Field>
+
+            <h3 className="m-0 mt-2 text-label font-bold uppercase tracking-wider text-faint">Gemini</h3>
+            <Field name="geminiApiKey" label={t("Google AI API key")} hint={t("Never shown again: leave empty to keep the saved key.")}>
+              <input name="geminiApiKey" type="password" autoComplete="off" placeholder={h.geminiApiKey ? `•••••• (${t("saved")})` : "AIza…"} />
+            </Field>
+            {h.geminiApiKey && <label className="check"><input type="checkbox" name="clear_geminiApiKey" />{t("Erase the Gemini key")}</label>}
+            <Field name="geminiModel" label={t("Model")} hint={t("Empty: {model}.", { model: DEFAULT_GEMINI_MODEL })}>
+              <ModelSelect provider="GEMINI" keyField="geminiApiKey" name="geminiModel" defaultValue={h.geminiModel ?? ""} fallback={DEFAULT_GEMINI_MODEL} hasSavedKey={!!h.geminiApiKey} />
             </Field>
 
             <h3 className="m-0 mt-2 text-label font-bold uppercase tracking-wider text-faint">{t("Local model")}</h3>
@@ -81,6 +91,7 @@ export default async function AiSettingsPage() {
           <SectionHeader title={t("Data sent")} />
           <dl className="facts-list">
             <div><dt>Claude</dt><dd className="whitespace-normal font-semibold">{t("Budget amounts and labels are sent to Anthropic. Notes and names are excluded when data minimisation is enabled.")}</dd></div>
+            <div><dt>Gemini</dt><dd className="whitespace-normal font-semibold">{t("Budget amounts and labels are sent to Google. Notes and names are excluded when data minimisation is enabled.")}</dd></div>
             <div><dt>{t("Local model")}</dt><dd className="whitespace-normal font-semibold">{t("Data is sent to the configured server. Its location and any cloud forwarding depend on your provider.")}</dd></div>
           </dl>
           {h.localLlmUrl && <p className="text-label text-muted">{t("Destination")}: {new URL(h.localLlmUrl).origin}</p>}

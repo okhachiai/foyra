@@ -15,7 +15,7 @@ import { addDefaultCategories, createCategory, deleteCategory, parseForecast, se
 import { addItem, createBudget, deleteBudget, formatMonth, type IncomeLine, itemSignature, moveItem, parseMonth, removeItem, saveItems, setBudgetPeriod, setBudgetStatus, validateBudget, type ItemFields } from "@/lib/budget";
 import { createCharge, deleteCharge, payCharge, updateCharge, type ChargeInput } from "@/lib/charges";
 import { createLoan, deleteLoan, prepay, updateLoan, type LoanInput } from "@/lib/loans";
-import { configuredProviders, LlmError, localHostAllowed, PROVIDER_LABELS, sealSecret, secretStorageReady, testConnection, type LlmConfig } from "@/lib/llm";
+import { configuredProviders, listModels, LlmError, openSecret, PROVIDER_LABELS, sealSecret, secretStorageReady, testConnection, type LlmConfig } from "@/lib/llm";
 import { prisma } from "@/lib/db";
 import { parseCents } from "@/lib/money";
 import { applyPlan, requestReport, retryReport, undoPlan } from "@/lib/report";
@@ -222,8 +222,7 @@ export async function updateLlmAction(_: FormState, fd: FormData): Promise<FormS
   const h = admin.household;
   const localLlmUrl = str(fd, "localLlmUrl").slice(0, 500).replace(/\/+$/, "") || null;
   if (localLlmUrl && !/^https?:\/\/[^\s/]/.test(localLlmUrl)) errors.localLlmUrl ??= "http(s) URL expected, e.g. http://localhost:11434";
-  if (localLlmUrl && !localHostAllowed(localLlmUrl)) errors.localLlmUrl ??= "Host not allowed: the operator must add it to LLM_ALLOWED_HOSTS (e.g. host.docker.internal:11434).";
-  if (!secretStorageReady() && (str(fd, "claudeApiKey") || str(fd, "localLlmApiKey")) && str(fd, "intent") !== "test") return { error: "API key storage is disabled until the operator configures LLM_KEY_SECRET." };
+  if (!secretStorageReady() && (str(fd, "claudeApiKey") || str(fd, "geminiApiKey") || str(fd, "localLlmApiKey")) && str(fd, "intent") !== "test") return { error: "API key storage is disabled until the operator configures LLM_KEY_SECRET." };
   const config: LlmConfig & { aiLocale: string; aiAutomatic: boolean; aiMinimizeData: boolean } = {
     aiLocale: toLocale(str(fd, "aiLocale")),
     aiAutomatic: fd.get("aiAutomatic") === "on",
@@ -231,6 +230,8 @@ export async function updateLlmAction(_: FormState, fd: FormData): Promise<FormS
     llmProvider: null,
     claudeApiKey: secretField(fd, "claudeApiKey", h.claudeApiKey),
     claudeModel: str(fd, "claudeModel").slice(0, 100) || null,
+    geminiApiKey: secretField(fd, "geminiApiKey", h.geminiApiKey),
+    geminiModel: str(fd, "geminiModel").slice(0, 100) || null,
     localLlmUrl,
     localLlmModel: str(fd, "localLlmModel").slice(0, 100) || null,
     localLlmApiKey: secretField(fd, "localLlmApiKey", h.localLlmApiKey),
@@ -243,10 +244,24 @@ export async function updateLlmAction(_: FormState, fd: FormData): Promise<FormS
   return done("/settings/ai", "AI settings saved.");
 }
 
+/** Models available to the typed key (or the saved one when the field is empty). */
+export async function listModelsAction(provider: "CLAUDE" | "GEMINI", typedKey: string): Promise<{ models?: string[]; error?: string }> {
+  const admin = await requireAdmin();
+  const key = typedKey.trim().slice(0, 500) || openSecret(provider === "CLAUDE" ? admin.household.claudeApiKey : admin.household.geminiApiKey);
+  if (!key) return { error: "Enter an API key to list the models." };
+  try {
+    return { models: await listModels(provider, key) };
+  } catch (e) {
+    if (!(e instanceof LlmError)) throw e;
+    return { error: e.message };
+  }
+}
+
 /** Tests each filled-in provider with the form values (not saved). */
 async function testLlm(config: LlmConfig): Promise<FormState> {
-  const providers = configuredProviders(config);
-  if (!providers.length) return { error: "No provider to test: enter the Claude key, or the local URL and model." };
+  // Fournisseur préféré choisi : on ne teste que lui.
+  const providers = config.llmProvider ? [config.llmProvider] : configuredProviders(config);
+  if (!providers.length) return { error: "No provider to test: enter the Claude or Gemini key, or the local URL and model." };
   const { t } = await getI18n();
   const ok: string[] = [], ko: string[] = [];
   for (const p of providers) {

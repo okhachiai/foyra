@@ -22,7 +22,7 @@ import { deleteCategory, setCategoryArchived, updateCategory } from "./categorie
 import { createCharge, deleteCharge, payCharge, updateCharge } from "./charges";
 import { prisma } from "./db";
 import { createEntry, deleteTransaction, LedgerError, NotFoundError, updateEntry } from "./ledger";
-import { LlmError, localHostAllowed, openSecret, sealSecret } from "./llm";
+import { LlmError, openSecret, sealSecret } from "./llm";
 import { createLoan, deleteLoan, prepay, updateLoan } from "./loans";
 import { parseCents } from "./money";
 import { applyPlan } from "./report";
@@ -190,25 +190,6 @@ describe("FOY-008 : remboursement anticipé idempotent", () => {
     ]);
     expect(x.id).toBe(y.id);
     expect(await prisma.loanPrepayment.count({ where: { loanId: A.loan.id } })).toBe(1);
-  });
-});
-
-describe("FOY-002 : URL du modèle local limitée à LLM_ALLOWED_HOSTS", () => {
-  it("hôte non autorisé : erreur de champ, aucune requête émise", async () => {
-    vi.stubEnv("LLM_ALLOWED_HOSTS", "host.docker.internal:11434");
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
-    await startSession(A.admin.id);
-    const fd = new FormData();
-    fd.set("localLlmUrl", "http://db:5432");
-    fd.set("localLlmModel", "m");
-    fd.set("intent", "test");
-    const res = await updateLlmAction({}, fd);
-    expect(res?.fields?.localLlmUrl).toMatch(/not allowed/);
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(localHostAllowed("http://host.docker.internal:11434")).toBe(true);
-    expect(localHostAllowed("http://host.docker.internal:11435")).toBe(false);
-    fetchSpy.mockRestore();
-    vi.unstubAllEnvs();
   });
 });
 

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "./db";
 import { complete, configuredProviders, LlmError, pickProvider, testConnection, sealSecret, encryptLegacyKeys, type LlmConfig } from "./llm";
 
@@ -6,14 +6,11 @@ const schema = { type: "object", properties: { a: { type: "string" } } };
 const msgs = { system: "sys", user: "usr" };
 const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
 
-const NONE: LlmConfig = { llmProvider: null, claudeApiKey: null, claudeModel: null, localLlmUrl: null, localLlmModel: null, localLlmApiKey: null };
+const NONE: LlmConfig = { llmProvider: null, claudeApiKey: null, claudeModel: null, geminiApiKey: null, geminiModel: null, localLlmUrl: null, localLlmModel: null, localLlmApiKey: null };
 const cfg = (c: Partial<LlmConfig>): LlmConfig => ({ ...NONE, ...c });
 const CLAUDE = cfg({ claudeApiKey: "k" });
+const GEMINI = cfg({ geminiApiKey: "g" });
 const LOCAL = cfg({ localLlmUrl: "http://llm", localLlmModel: "m" });
-
-beforeEach(() => {
-  vi.stubEnv("LLM_ALLOWED_HOSTS", "llm, llm:8080");
-});
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -57,6 +54,28 @@ describe("complete", () => {
     expect(body.tools[0]).toMatchObject({ name: "rapport", input_schema: schema });
     expect(body.tool_choice).toEqual({ type: "tool", name: "rapport" });
     expect(body.messages).toEqual([{ role: "user", content: "usr" }]);
+  });
+
+  it("Gemini : clé en en-tête, schéma JSON, tour « model » au retry, parties thought ignorées", async () => {
+    const f = vi.fn().mockResolvedValue(ok({ candidates: [{ finishReason: "STOP", content: { parts: [{ thought: true, text: "hmm" }, { text: '{"a":' }, { text: '"b"}' }] } }], usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 5 } }));
+    vi.stubGlobal("fetch", f);
+    const r = await complete("GEMINI", GEMINI, { ...msgs, retry: { previous: "{}", error: "bad" } }, schema);
+    expect(r).toEqual({ model: "gemini-2.5-flash", text: '{"a":"b"}', inputTokens: 3, outputTokens: 5 });
+    const [url, init] = f.mock.calls[0];
+    expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent");
+    expect(init.headers["x-goog-api-key"]).toBe("g");
+    const body = JSON.parse(init.body);
+    expect(body.systemInstruction).toEqual({ parts: [{ text: "sys" }] });
+    expect(body.generationConfig).toMatchObject({ responseMimeType: "application/json", responseJsonSchema: schema });
+    expect(body.contents.map((c: { role: string }) => c.role)).toEqual(["user", "model", "user"]);
+    expect(configuredProviders(GEMINI)).toEqual(["GEMINI"]);
+  });
+
+  it("Gemini : MAX_TOKENS et réponse vide en LlmError", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ok({ candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [{ text: "{" }] } }] })));
+    await expect(complete("GEMINI", GEMINI, msgs, schema)).rejects.toThrow("truncated");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ok({ candidates: [] })));
+    await expect(complete("GEMINI", GEMINI, msgs, schema)).rejects.toThrow("empty response");
   });
 
   it("Claude : retry ajoute la réponse refusée et la demande de correction", async () => {

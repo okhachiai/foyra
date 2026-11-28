@@ -28,7 +28,6 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:-}
       SETUP_TOKEN: ${SETUP_TOKEN:-}
       CRON_TOKEN: ${CRON_TOKEN:-}
-      LLM_ALLOWED_HOSTS: ${LLM_ALLOWED_HOSTS:-}
       LLM_KEY_SECRET: ${LLM_KEY_SECRET:-}
       TZ: ${TZ:-Europe/Paris}
     ports:
