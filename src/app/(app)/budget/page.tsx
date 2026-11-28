@@ -5,6 +5,7 @@ import { requireUser } from "@/lib/auth";
 import { budgetPeriod, budgetSeeds, getBudgetById, groupOf, incomeLines, itemSignature, listBudgets, neighbours, pickBudget, type Group } from "@/lib/budget";
 import { containsDate, monthPeriod, periodState } from "@/lib/period";
 import { spendingPlan } from "@/lib/dashboard";
+import { CopyBudgetPrompt } from "@/app/copy-budget";
 import { configuredProviders } from "@/lib/llm";
 import { prisma } from "@/lib/db";
 import { formatDay, parseDay, periodLabel, todayIn } from "@/lib/ledger";
@@ -393,6 +394,8 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
           <button type="submit" className="secondary"><Icon name="reports" className="size-4" />{t("Suggest the allocation")}</button>
         </ActionForm>
       )}
+
+      <CopyBudgetPrompt budgetId={budget.id} />
 
       {/* Fresh key on each server render: after a successful save, fields restart from the stored values. */}
       <ActionForm action={budgetAction} key={crypto.randomUUID()} className="mt-4 [&>fieldset]:m-0 [&>fieldset]:flex [&>fieldset]:min-w-0 [&>fieldset]:flex-col [&>fieldset]:gap-4 [&>fieldset]:border-0 [&>fieldset]:p-0">

@@ -18,7 +18,7 @@ import { createLoan, deleteLoan, prepay, updateLoan, type LoanInput } from "@/li
 import { configuredProviders, listModels, LlmError, openSecret, PROVIDER_LABELS, sealSecret, secretStorageReady, testConnection, type LlmConfig } from "@/lib/llm";
 import { prisma } from "@/lib/db";
 import { parseCents } from "@/lib/money";
-import { applyPlan, requestReport, retryReport, undoPlan } from "@/lib/report";
+import { applyPlan, exportBudgetPrompt, requestReport, retryReport, undoPlan } from "@/lib/report";
 import { importBudget, parseBudgetFile } from "@/lib/budget-file";
 import { addSaving } from "@/lib/savings";
 import type { FormState } from "./form";
@@ -654,6 +654,14 @@ export async function planAction(_: FormState, fd: FormData): Promise<FormState>
   if (!budgetId) return { error: "Item not found." };
   let id = "";
   return (await run(async () => (id = (await requestReport(user, "PLAN", parseDay(todayIn(user.household.timezone))!, "MANUAL", { budgetId, locale: (await getI18n()).locale })).id))) ?? done(`/reports?id=${encodeURIComponent(id)}`, "Budget proposal queued. It will be ready in a moment.", { type: "info" });
+}
+
+/** Budget as a ready-to-paste prompt for an external assistant (ChatGPT, Claude…). */
+export async function exportBudgetPromptAction(budgetId: string): Promise<{ text?: string; error?: string }> {
+  const user = await requireUser();
+  let text = "";
+  const failed = await run(async () => { text = await exportBudgetPrompt(user, budgetId, parseDay(todayIn(user.household.timezone))!, (await getI18n()).locale); });
+  return failed ? { error: failed.error ?? "Export failed." } : { text };
 }
 
 export async function applyPlanAction(_: FormState, fd: FormData): Promise<FormState> {

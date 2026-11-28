@@ -53,7 +53,7 @@ export type MonthlyInput = {
 export type PlanInput = {
   budgetFingerprint?: string;
   month?: string; periodStart?: string; periodEnd?: string; income: number; fixed: number; savings: number; toDistribute: number;
-  lines: { id: string; label: string; planned: number; history: number[]; reserve: boolean }[];
+  lines: { id: string; label: string; planned: number; actual?: number; history: number[]; reserve: boolean }[]; // actual : export manuel seulement
 };
 
 export type DailyOutput = { summary: string; alerts: string[]; advice: string[] };
@@ -226,25 +226,44 @@ function previousPeriod(p: Period, k: number): Period {
 }
 
 /** Préparation du budget : reste à répartir et historique des lignes de charges variables sur les 3 périodes précédentes (sous-lignes à la place de leur parent). */
-async function planInput(householdId: string, budgetRef: { day: Date; id?: string }, db: Db = prisma) {
+async function planInput(householdId: string, budgetRef: { day: Date; id?: string }, db: Db = prisma, forExport = false) {
   const budget = await budgetFor(householdId, budgetRef.day, budgetRef.id, db);
   const past = [3, 2, 1].map((k) => previousPeriod(budget.period, k));
   const sums = await Promise.all(past.map((m) => db.transaction.groupBy({
     by: ["categoryId", "shared"], where: { householdId, kind: "EXPENSE", occurredOn: periodRange(m) }, _sum: { amount: true },
   })));
-  if (budget.status === "VALIDATED") throw new LedgerError("This budget is validated: switch it back to draft to prepare it.");
+  if (!forExport && budget.status === "VALIDATED") throw new LedgerError("This budget is validated: switch it back to draft to prepare it.");
   // Réel d'une ligne : comme getBudgetById, opérations de sa catégorie, communes ou personnelles selon la ligne.
   const spent = (categoryId: string | null, shared: boolean) =>
     sums.map((s) => (categoryId ? s.filter((r) => r.categoryId === categoryId && r.shared === shared).reduce((a, r) => a + (r._sum.amount ?? 0), 0) : 0));
   const lines = budget.tree.filter((n) => n.included && groupOf(n) === "variable").flatMap((n) =>
     n.children.length ? n.children.filter((c) => c.included).map((c) => ({ ...c, label: `${n.label} › ${c.label}` })) : [n],
-  ).map((l) => ({ id: l.id, label: l.label, planned: l.amount, history: spent(l.categoryId, l.shared), reserve: l.reserve }));
+  ).map((l) => ({ id: l.id, label: l.label, planned: l.amount, ...(forExport && { actual: l.actual }), history: spent(l.categoryId, l.shared), reserve: l.reserve }));
   if (!lines.length) throw new LedgerError("No variable expense line in this budget.");
   const { income, fixed, savings } = budget.totals;
   const toDistribute = income - fixed - savings;
   if (toDistribute <= 0) throw new LedgerError("Nothing to allocate: planned income does not cover fixed charges and savings.");
   const input: PlanInput = { budgetFingerprint: budgetFingerprint(budget), periodStart: formatDay(budget.period.start), periodEnd: formatDay(budget.period.end), income, fixed, savings, toDistribute, lines };
   return { budgetId: budget.id, input };
+}
+
+/** Texte à coller dans ChatGPT, Claude… : consigne + budget (montants en euros, sans notes ni noms de membres). */
+export async function exportBudgetPrompt(viewer: Viewer, budgetId: string, today: Date, locale: Locale) {
+  const { input } = await planInput(viewer.householdId, { day: today, id: budgetId }, prisma, true);
+  return `You are a household budget advisor. Below is my household budget for the period ${input.periodStart} to ${input.periodEnd}, as JSON. Amounts are in euros and exact.
+- income, fixed, savings: planned income, fixed charges and desired savings; toDistribute = income - fixed - savings.
+- lines: variable expense lines. planned = amount currently planned, actual = what I really spent this period, history = what I spent over the 3 previous periods (oldest to newest; 0 = nothing or a new line). reserve: true = contingency reserve.
+
+Propose a better allocation of toDistribute across these variable lines for my NEXT budget:
+1. A table: line, planned, actual, proposed amount, short reason (based on actual and history; keep a margin on the reserve line).
+2. The proposed amounts must add up exactly to toDistribute.
+3. Then 2 to 3 sentences of advice on the balance of the budget (weight of fixed charges, savings, remaining margin).
+Answer in ${LANGUAGES[locale]}.
+
+\`\`\`json
+${toEuros(input)}
+\`\`\`
+`;
 }
 
 /** Sorted financial snapshot, including excluded lines and classification changes. */

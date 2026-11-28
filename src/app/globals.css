@@ -698,6 +698,11 @@ main svg { direction: ltr; }
 .confirm-title { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 0.5rem; font-size: var(--text-section); }
 .confirm-text { margin: 0 0 1.25rem; color: var(--text); }
 .confirm .form-actions { justify-content: flex-end; border-top: 0; padding-top: 0; }
+.ai-working { display: flex; flex-direction: column; gap: 0.5rem; }
+.ai-working-title { display: flex; align-items: center; gap: 0.5rem; margin: 0; font-weight: 600; }
+.ai-working-bar { height: 4px; overflow: hidden; border-radius: 999px; background: var(--border, rgb(128 128 128 / 0.25)); position: relative; }
+.ai-working-bar::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 35%; border-radius: inherit; background: currentColor; opacity: 0.6; animation: ai-slide 1.4s ease-in-out infinite; }
+@keyframes ai-slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
 .spinner { width: 1rem; height: 1rem; flex-shrink: 0; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; animation: spin 0.7s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 /* Chargement : le bouton principal d'un formulaire en cours d'envoi affiche un indicateur. */
@@ -820,6 +825,7 @@ form:has(small.error) > p.error { display: none; }
 /* Mouvement réduit : plus de transitions ni d'entrées, mais « chargement en cours » reste signalé (pulsation lente, sans rotation). */
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { transition: none !important; animation: none !important; }
+  .ai-working-bar::after { animation: pulse 1.4s ease-in-out infinite !important; width: 100%; }
   .spinner, form[aria-busy="true"] button[type="submit"]:not(.secondary, .ghost, .danger, .link)::before { animation: pulse 1.4s ease-in-out infinite !important; }
 }
 }

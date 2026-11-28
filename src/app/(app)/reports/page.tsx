@@ -65,7 +65,13 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
                   subtitle={<>{dateFmt({ dateStyle: "short" }, intl).format(report.day)} · {t(TRIGGERS[report.trigger])} · {t(PROVIDER_LABELS[report.provider])}{report.model && ` (${report.model})`}</>}
                   action={report.error ? <Badge dot tone="danger">{t("Error")}</Badge> : <Badge dot tone="success">{t(report.status)}</Badge>}
                 />
-                {pending && <p role="status" className="text-muted">{t("Your report is saved in the queue. You can leave this page and return later.")}</p>}
+                {pending && (
+                  <div role="status" className="ai-working">
+                    <p className="ai-working-title"><span className="spinner" aria-hidden />{report.kind === "PLAN" ? t("The AI is preparing your budget allocation…") : t("The AI is analysing your budget…")}</p>
+                    <div className="ai-working-bar" aria-hidden />
+                    <p className="text-label text-muted">{report.status === "QUEUED" ? t("Waiting for its turn, it will start in a moment.") : t("In progress: this can take a few minutes with a local model.")} {t("You can leave this page and return later.")}</p>
+                  </div>
+                )}
                 {(report.inputTokens !== null || report.outputTokens !== null) && <p className="text-label text-muted">{t("Usage: {input} input tokens, {output} output tokens", { input: report.inputTokens ?? 0, output: report.outputTokens ?? 0 })}</p>}
                 {report.error && <p className="alert danger" role="alert"><Icon name="alert" className="size-5 shrink-0" />{t("The report failed: {error}", { error: t(report.error) })}</p>}
                 {report.status === "ERROR" && report.attempts < 3 && <ActionForm action={retryReportAction}><input type="hidden" name="reportId" value={report.id} /><button type="submit" className="secondary">{t("Retry this report")}</button></ActionForm>}
