@@ -160,9 +160,7 @@ export const budgetPeriod = (b: { startsOn: Date; endsOn: Date }): Period => ({ 
  * et le réel par ligne (opérations du foyer de sa période rattachées à la catégorie d'origine).
  * Dépense : seules les opérations communes ou personnelles selon la ligne principale ; revenu : toutes.
  */
-async function withActuals(householdId: string, budget: Prisma.BudgetGetPayload<{ include: typeof BUDGET_INCLUDE }> | null, db: Db) {
-  if (!budget) return null;
-  const period = budgetPeriod(budget);
+async function actualIn(householdId: string, period: Period, db: Db) {
   const sums = await db.transaction.groupBy({
     by: ["categoryId", "shared"],
     where: { householdId, occurredOn: periodRange(period) },
@@ -170,8 +168,28 @@ async function withActuals(householdId: string, budget: Prisma.BudgetGetPayload<
   });
   const sum = new Map(sums.map((s) => [`${s.categoryId}:${s.shared}`, s._sum.amount ?? 0]));
   const at = (categoryId: string, shared: boolean) => sum.get(`${categoryId}:${shared}`) ?? 0;
-  const actual = (i: Item, top: Item) =>
+  return (i: Pick<Item, "categoryId">, top: Pick<Item, "kind" | "shared">) =>
     !i.categoryId ? 0 : top.kind === "INCOME" ? at(i.categoryId, true) + at(i.categoryId, false) : at(i.categoryId, top.shared);
+}
+
+/**
+ * Réel du budget précédent (celui qui commence avant, le plus récent) pour chaque ligne du budget : id de ligne → montant,
+ * mêmes catégories et même caractère commun que la ligne ; null s'il n'y a pas de budget précédent.
+ */
+export async function previousActuals(householdId: string, budget: { startsOn: Date; tree: Node[] }, db: Db = prisma) {
+  const before = await db.budget.findFirst({ where: { householdId, startsOn: { lt: budget.startsOn } }, orderBy: { startsOn: "desc" }, select: { startsOn: true, endsOn: true } });
+  if (!before) return null;
+  const actual = await actualIn(householdId, budgetPeriod(before), db);
+  return new Map<string, number>(budget.tree.flatMap((n) => [
+    [n.id, actual(n, n) + n.children.reduce((s, c) => s + actual(c, n), 0)] as const,
+    ...n.children.map((c) => [c.id, actual(c, n)] as const),
+  ]));
+}
+
+async function withActuals(householdId: string, budget: Prisma.BudgetGetPayload<{ include: typeof BUDGET_INCLUDE }> | null, db: Db) {
+  if (!budget) return null;
+  const period = budgetPeriod(budget);
+  const actual = await actualIn(householdId, period, db);
   const tree = buildTree(budget.items).map((n) => ({
     ...n,
     actual: actual(n, n) + n.children.reduce((s, c) => s + actual(c, n), 0),

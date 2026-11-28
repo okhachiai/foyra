@@ -5,7 +5,7 @@ import { addMonths } from "@/lib/amortization";
 import { actualTotals, envelopes, neighbours, parseMonth, pickBudget, uncoveredFixedLines } from "@/lib/budget";
 import { containsDate, monthPeriod } from "@/lib/period";
 import { getSplit } from "@/lib/split";
-import { getDashboard, getDashboardCharts, spendingPlan, upcomingCharges } from "@/lib/dashboard";
+import { getDashboard, getDashboardCharts, spendingPlanOf, upcomingCharges } from "@/lib/dashboard";
 import { dateFmt, monthLabel, parseDay, payers, periodLabel, todayIn } from "@/lib/ledger";
 import { getI18n } from "@/lib/i18n-server";
 import { configuredProviders } from "@/lib/llm";
@@ -56,7 +56,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   ]);
   const { lines, reserve } = budget ? envelopes(budget.tree) : { lines: [], reserve: null };
   const env = [...lines, ...(reserve ? [reserve] : [])];
-  const plan = budget && spendingPlan(budget.tree);
+  const plan = budget && (await spendingPlanOf(user.householdId, budget, today));
   // The month's fixed charges and loans, computed live: a paid-off loan no longer shows.
   const fixed = charges.filter((c) => !c.loanId), loans = charges.filter((c) => c.loanId);
   const sum = (l: typeof charges) => l.reduce((s, c) => s + c.amount, 0);

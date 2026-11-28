@@ -1,6 +1,6 @@
-import { getBudgetOn, groupOf, type Node } from "./budget";
+import { actualTotals, getBudgetOn, groupOf, type Node } from "./budget";
 import { chargeStatus } from "./calendar";
-import { listMonthCharges, listPeriodCharges } from "./charges";
+import { budgetLoans, listMonthCharges, listPeriodCharges } from "./charges";
 import { addDays, monthPeriod, periodRange, type Period } from "./period";
 import { prisma } from "./db";
 import { dateFmt } from "./ledger";
@@ -167,6 +167,20 @@ export function spendingPlan(tree: (Node & { actual: number })[]) {
   return { lines, planned, actual, left: planned - actual };
 }
 
+/**
+ * Suivi des dépenses d'un budget, partout le même : prévu = charges fixes + variables + échéances de crédit sans ligne (`credits.extra`),
+ * réel = dépenses fixes + variables enregistrées jusqu'à `today` (fermeture du budget si passé) ; lignes pour les dépassements.
+ */
+export async function spendingPlanOf(householdId: string, budget: NonNullable<Awaited<ReturnType<typeof getBudgetOn>>>, today: Date) {
+  const { period, totals } = budget;
+  const [credits, real] = await Promise.all([
+    budgetLoans(householdId, budget),
+    actualTotals(householdId, { start: period.start, end: today < period.end ? today : period.end }),
+  ]);
+  const planned = totals.fixed + totals.variable + credits.extra, actual = real.fixed + real.variable;
+  return { lines: spendingPlan(budget.tree).lines, planned, actual, left: planned - actual, credits, real };
+}
+
 /** Barre latérale : plan de dépenses du budget ouvert à `today` (null sans budget) et nombre d'échéances non payées de sa période. */
 export async function getShell(householdId: string, today: Date) {
   const budget = await getBudgetOn(householdId, today);
@@ -174,7 +188,7 @@ export async function getShell(householdId: string, today: Date) {
   const charges = budget ? await listPeriodCharges(householdId, period) : await listMonthCharges(householdId, period.start);
   return {
     period,
-    plan: budget && spendingPlan(budget.tree),
+    plan: budget && (await spendingPlanOf(householdId, budget, today)),
     due: charges.filter((c) => !c.payment).length,
   };
 }

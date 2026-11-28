@@ -158,7 +158,7 @@ describe("barre latérale", () => {
     await createEntry(hh, user, { paidById: user, kind: "EXPENSE", amount: 30000, occurredOn: day("2026-11-09"), note: null, categoryId: await byName("Rent"), shared: true });
     await spend("Rent", 5000);
     const s = await getShell(hh, today);
-    expect(s.plan).toMatchObject({ planned: 90000, actual: 30000, left: 60000 });
+    expect(s.plan).toMatchObject({ planned: 90000, actual: 35000, left: 55000 });
   });
 });
 

@@ -2,9 +2,9 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import type { CategoryKind } from "@prisma/client";
 import { requireUser } from "@/lib/auth";
-import { budgetPeriod, budgetSeeds, getBudgetById, groupOf, incomeLines, itemSignature, listBudgets, neighbours, pickBudget, type Group } from "@/lib/budget";
+import { budgetPeriod, budgetSeeds, getBudgetById, groupOf, incomeLines, itemSignature, listBudgets, neighbours, pickBudget, previousActuals, type Group } from "@/lib/budget";
 import { containsDate, monthPeriod, periodState } from "@/lib/period";
-import { spendingPlan } from "@/lib/dashboard";
+import { spendingPlanOf } from "@/lib/dashboard";
 import { CopyBudgetPrompt } from "@/app/copy-budget";
 import { configuredProviders } from "@/lib/llm";
 import { prisma } from "@/lib/db";
@@ -36,7 +36,7 @@ const SECTIONS: [Group, string][] = [
  * Columns of a budget line. Mobile: checkbox, label, planned; actual, gap and actions go below.
  * sm+: checkbox, label, planned, actual, gap, carry-over, actions — fixed widths, aligned despite sub-line indentation.
  */
-const COLS = "grid-cols-[1.5rem_minmax(0,1fr)_6rem] items-center gap-x-2 sm:gap-x-3 lg:grid-cols-[1.5rem_minmax(0,1fr)_7.5rem_7rem_6.5rem_2rem_7.25rem]";
+const COLS = "grid-cols-[1.5rem_minmax(0,1fr)_6rem] items-center gap-x-2 sm:gap-x-3 lg:grid-cols-[1.5rem_minmax(0,1fr)_7.5rem_7rem_6.5rem_6.5rem_2rem_7.25rem]";
 
 /** One-line form: ActionForm's borderless <fieldset> carries the layout. */
 const ROW = "max-sm:[&_fieldset]:flex-col max-sm:[&_fieldset]:items-stretch max-sm:[&_fieldset_.field]:w-full [&_fieldset]:m-0 [&_fieldset]:flex [&_fieldset]:min-w-0 [&_fieldset]:flex-wrap [&_fieldset]:items-end [&_fieldset]:gap-3 [&_fieldset]:border-0 [&_fieldset]:p-0";
@@ -164,11 +164,29 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
   }
 
   const draft = budget.status === "DRAFT";
+  const previous = await previousActuals(user.householdId, budget);
   const { totals } = budget;
-  const plan = spendingPlan(budget.tree);
+  // One source for the cards and the tracking: actual up to today (a past budget stops at its closing date), loan instalments included.
+  const plan = await spendingPlanOf(user.householdId, budget, todayDate);
+  const { credits, real } = plan;
+  // Instalments already in a budget line sit in the fixed charges (shown apart); the others are added on top of the spending.
+  const inFixed = Math.min(credits.included, totals.fixed);
+  const loans = inFixed + credits.extra;
+  const spending = plan.planned;
+  const remaining = totals.remaining - credits.extra;
   const overruns = plan.lines.filter((l) => l.left < 0);
   const used = plan.planned ? Math.round((plan.actual / plan.planned) * 100) : null;
   const round = (cents: number) => formatWhole(cents, user.household.currency, intl);
+  /** Actual under a card's planned amount: value, bar (expenses turn red past 100 %), share of planned. */
+  const actualOf = (label: string, value: number, planned: number, spend = false) => (
+    <div className="mt-1 grid gap-1 border-t border-hairline pt-2">
+      <span className="flex items-baseline justify-between gap-2 text-label text-muted">{label}<b className="tabular-nums text-heading">{round(value)}</b></span>
+      <ProgressBar value={spend ? value : Math.min(value, planned)} max={planned} label={label} className="h-1" />
+      <small className="text-label text-faint tabular-nums">{t("{pct}% of planned", { pct: planned > 0 ? Math.round((value / planned) * 100) : 0 })}</small>
+    </div>
+  );
+  /** Card title with its calculation in parentheses beside it. */
+  const withFormula = (title: string, formula: string) => <>{title} <span className="font-normal text-faint">({formula})</span></>;
   const signed = (cents: number) => `${cents > 0 ? "+" : ""}${money(cents)}`;
 
   const currency = new Intl.NumberFormat(intl, { style: "currency", currency: user.household.currency }).formatToParts(0).find((x) => x.type === "currency")?.value;
@@ -219,6 +237,9 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
           )}
           <span className={`tabular-nums lg:text-end ${!income && gap < 0 ? "font-semibold text-neg" : "text-muted"}`} title={t(income ? "Gap: actual − planned" : gap < 0 ? "Overspend: planned − actual" : "Remaining: planned − actual")}>
             <span className="sr-only">{t("Gap")} </span>{signed(gap)}
+          </span>
+          <span className="text-muted tabular-nums lg:text-end" title={t("Previous budget")}>
+            <span className="lg:hidden">{t("Previous")} </span>{previous ? money(previous.get(i.id) ?? 0) : "–"}
           </span>
           <label className="check ms-auto lg:ms-0" title={t("Carry over to next budget")}>
             <input type="checkbox" name={`${p}recurring`} defaultChecked={i.recurring} disabled={!draft} />
@@ -281,6 +302,7 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
       <span className="pe-3 text-end">{t("Planned")} ({currency})</span>
       <span className="pe-[1.125rem] text-end">{t("Actual")}</span>
       <span className="text-end">{t("Gap")}</span>
+      <span className="text-end" title={t("Previous budget")}>{t("Previous")}</span>
       <span title={t("Carried over to next month")}>↻</span>
       <span />
     </div>
@@ -359,10 +381,10 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
       )}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label={t("Planned income")} value={round(totals.income)} />
-        <Stat label={t("Planned spending")} value={round(totals.fixed + totals.variable)} note={t("Fixed {fixed} · var. {variable}", { fixed: round(totals.fixed), variable: round(totals.variable) })} />
-        <Stat label={t("Planned savings")} value={round(totals.savings)} />
-        <Stat label={t("Planned remainder")} value={round(totals.remaining)} tone={totals.remaining < 0 ? "neg" : undefined} note={t("Income − spending − savings")} />
+        <Stat label={t("Planned income")} value={round(totals.income)}>{actualOf(t("Actual income"), real.income, totals.income)}</Stat>
+        <Stat label={withFormula(t("Planned spending"), [t("Fixed {fixed} · var. {variable}", { fixed: round(totals.fixed - loans), variable: round(totals.variable) }), loans > 0 && t("loans {loans}", { loans: round(loans) })].filter(Boolean).join(" - "))} value={round(spending)}>{actualOf(t("Actual spending"), real.fixed + real.variable, spending, true)}</Stat>
+        <Stat label={t("Planned savings")} value={round(totals.savings)}>{actualOf(t("Actual savings"), real.savings, totals.savings)}</Stat>
+        <Stat label={withFormula(t("Planned remainder"), t("Income − spending − savings"))} value={round(remaining)} tone={remaining < 0 ? "neg" : undefined}>{actualOf(t("Actual remainder"), real.remaining, remaining)}</Stat>
       </div>
 
       <Card className="mt-4">

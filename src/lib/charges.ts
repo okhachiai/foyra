@@ -80,6 +80,23 @@ export function plannedAmount(items: Item[], charge: { categoryId: string; name:
 }
 
 /**
+ * Crédits d'un budget : échéances de la période. `included` = part déjà dans une ligne du budget (donc dans ses charges fixes, une fois par catégorie) ;
+ * `extra` = échéances sans ligne : elles s'ajoutent aux dépenses prévues.
+ */
+export async function budgetLoans(householdId: string, budget: { period: Period; items: Item[] }) {
+  const covered = new Map<string, number>();
+  let extra = 0;
+  // An instalment belongs to the budget of the day it was paid (its due day if unpaid), for the amount actually paid.
+  const months = await Promise.all(periodMonths(budget.period).map((m) => listMonthCharges(householdId, m)));
+  for (const c of months.flat().filter((c) => c.loanId && containsDate(budget.period, c.payment?.transaction.occurredOn ?? c.due))) {
+    const line = plannedAmount(budget.items, c);
+    if (line === null) extra += c.payment?.transaction.amount ?? c.amount;
+    else covered.set(c.categoryId, line);
+  }
+  return { included: [...covered.values()].reduce((a, b) => a + b, 0), extra };
+}
+
+/**
  * Charges applicables au mois, triées par échéance, avec leur paiement du mois (et sa dépense) s'il existe.
  * Montant : ligne du budget dont la période contient l'échéance (`budgeted` faux et 0 sans budget ni ligne) ;
  * charge-crédit : échéance du mois (assurance incluse), absente si le crédit n'a pas d'échéance ce mois.
