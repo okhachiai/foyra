@@ -16,6 +16,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Stat } from "@/components/ui/stat";
 import { Fold } from "../budget/fold";
 import { EntryForm } from "./entry-form";
+import { ImportForm } from "./import-form";
 
 type Params = { m?: string; t?: string; c?: string };
 
@@ -73,6 +74,10 @@ export default async function TransactionsPage({ searchParams }: { searchParams:
 
       <Fold id="quick-entry" title={t("Quick entry")} className="mb-4">
         <EntryForm members={members} categories={categories} v={{ occurredOn: entryDay, paidById: user.id }} />
+      </Fold>
+
+      <Fold id="bank-import" title={t("Import a bank statement")} className="mb-4">
+        <ImportForm />
       </Fold>
 
       <Card variant="table">

@@ -21,6 +21,8 @@ import { parseCents } from "@/lib/money";
 import { applyPlan, exportBudgetPrompt, requestReport, retryReport, undoPlan } from "@/lib/report";
 import { importBudget, parseBudgetFile } from "@/lib/budget-file";
 import { addSaving } from "@/lib/savings";
+import { importOfx, learnRule } from "@/lib/bank/import";
+import { OfxFormatError } from "@/lib/bank/ofx";
 import type { FormState } from "./form";
 import { itemFlags, sharedField, str } from "./form-fields";
 import { LOCALE_COOKIE, toLocale } from "@/lib/i18n";
@@ -325,7 +327,30 @@ export async function updateTransactionAction(_: FormState, fd: FormData): Promi
   const errors: Errors = {};
   const input = entryFields(fd, errors);
   if (failed(errors)) return { fields: errors };
-  return (await run(() => updateEntry(householdId, str(fd, "id"), input))) ?? done(`/transactions?m=${formatMonth(input.occurredOn)}`, "Transaction updated.");
+  const id = str(fd, "id");
+  const failure = await run(async () => {
+    await updateEntry(householdId, id, input);
+    if (input.categoryId) await learnRule(householdId, id); // opération importée : retient le marchand
+  });
+  return failure ?? done(`/transactions?m=${formatMonth(input.occurredOn)}`, "Transaction updated.");
+}
+
+/** Import of a bank statement (OFX, all accounts): new operations only, categorised by the rules, internal transfers skipped. */
+export async function importBankAction(_: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireUser();
+  const file = fd.get("file");
+  if (!(file instanceof File) || !file.size) return { error: "Choose a bank statement (.ofx)." };
+  if (file.size > 5_000_000) return { error: "File too large (5 MB maximum)." };
+  let res: Awaited<ReturnType<typeof importOfx>> | null = null;
+  try {
+    res = await importOfx(user.householdId, user.id, new Uint8Array(await file.arrayBuffer()));
+  } catch (e) {
+    if (e instanceof OfxFormatError) return { error: e.message };
+    throw e;
+  }
+  return done("/transactions", "{added} imported, {duplicates} already known, {transfers} internal transfers skipped, {open} to categorise.", {
+    vars: { added: res.added, duplicates: res.duplicates, transfers: res.transfers, open: res.added - res.categorized },
+  });
 }
 
 export async function deleteTransactionAction(_: FormState, fd: FormData): Promise<FormState> {

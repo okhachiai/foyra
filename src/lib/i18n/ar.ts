@@ -1,5 +1,15 @@
 // Arabic translations, keyed by the English source text (see i18n.ts). Generated list, sorted by key.
 const dict: Record<string, string> = {
+  "Choose a bank statement (.ofx).": "اختر كشف حساب بنكي (.ofx).",
+  "File too large (5 MB maximum).": "الملف كبير جدًا (الحد الأقصى 5 ميغابايت).",
+  "{added} imported, {duplicates} already known, {transfers} internal transfers skipped, {open} to categorise.": "تم استيراد {added}، و{duplicates} معروفة مسبقًا، وتم تجاهل {transfers} تحويلات داخلية، و{open} بانتظار التصنيف.",
+  "Importing…": "جارٍ الاستيراد…",
+  "Bank statement (.ofx)": "كشف حساب بنكي (.ofx)",
+  "Export the OFX file from your bank (all accounts). Operations already imported are ignored.": "صدّر ملف OFX من بنكك (كل الحسابات). تُتجاهل العمليات المستوردة سابقًا.",
+  "Import a bank statement": "استيراد كشف حساب بنكي",
+  "Not an OFX statement (missing <OFX> tag).": "هذا الملف ليس كشف OFX (وسم <OFX> مفقود).",
+  "Account number (ACCTID) not found.": "رقم الحساب (ACCTID) غير موجود.",
+  "No account statement (STMTRS) in the file.": "لا يوجد كشف حساب (STMTRS) في الملف.",
   "Before proposal": "قبل الاقتراح",
   "AI generation is unavailable until the operator configures the report worker.": "سيتاح إنشاء تقارير الذكاء الاصطناعي بعد إعداد خدمة التقارير من مسؤول الخادم.",
   "API key storage is disabled until the operator configures LLM_KEY_SECRET.": "حفظ مفاتيح API معطل حتى يضبط مسؤول الخادم LLM_KEY_SECRET.",

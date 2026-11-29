@@ -88,6 +88,7 @@ model Household {
   loans         Loan[]
   prepayments   LoanPrepayment[]
   reports       Report[]
+  categoryRules CategoryRule[]
 }
 
 model User {
@@ -132,6 +133,9 @@ model Transaction {
   categoryId     String?
   // Clé envoyée par le formulaire : une seconde soumission identique ne crée rien.
   idempotencyKey String?
+  // Import bancaire (OFX) : identifiant stable de l'opération (dédoublonnage) et numéro du compte d'origine.
+  importKey      String?
+  bankAccount    String?
   shared         Boolean         @default(true) // dépense commune / recette commune (partagées au prorata)
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
@@ -144,6 +148,7 @@ model Transaction {
   prepayment   LoanPrepayment?
 
   @@unique([householdId, idempotencyKey])
+  @@unique([householdId, importKey])
   @@index([householdId, occurredOn])
   @@index([paidById])
   @@index([categoryId])
@@ -173,6 +178,7 @@ model Category {
   transactions Transaction[]
   budgetItems  BudgetItem[]
   fixedCharges FixedCharge[]
+  rules        CategoryRule[]
 
   @@unique([id, householdId, kind])
   @@index([householdId])
@@ -344,4 +350,19 @@ model Report {
 
   @@index([householdId, createdAt])
   @@index([status, createdAt])
+}
+
+// Règle apprise : une opération importée dont la clé marchand contient `pattern` reçoit cette catégorie.
+model CategoryRule {
+  id          String   @id @default(cuid())
+  householdId String
+  pattern     String
+  categoryId  String
+  createdAt   DateTime @default(now())
+
+  household Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  category  Category  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([householdId, pattern])
+  @@index([categoryId])
 }

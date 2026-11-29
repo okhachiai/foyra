@@ -1,5 +1,15 @@
 // French translations, keyed by the English source text (see i18n.ts). Generated list, sorted by key.
 const dict: Record<string, string> = {
+  "Choose a bank statement (.ofx).": "Choisissez un relevé bancaire (.ofx).",
+  "File too large (5 MB maximum).": "Fichier trop volumineux (5 Mo maximum).",
+  "{added} imported, {duplicates} already known, {transfers} internal transfers skipped, {open} to categorise.": "{added} importées, {duplicates} déjà connues, {transfers} virements internes ignorés, {open} à catégoriser.",
+  "Importing…": "Import en cours…",
+  "Bank statement (.ofx)": "Relevé bancaire (.ofx)",
+  "Export the OFX file from your bank (all accounts). Operations already imported are ignored.": "Exportez le fichier OFX depuis votre banque (tous les comptes). Les opérations déjà importées sont ignorées.",
+  "Import a bank statement": "Importer un relevé bancaire",
+  "Not an OFX statement (missing <OFX> tag).": "Ce fichier n’est pas un relevé OFX (balise <OFX> absente).",
+  "Account number (ACCTID) not found.": "Numéro de compte (ACCTID) introuvable.",
+  "No account statement (STMTRS) in the file.": "Aucun relevé de compte (STMTRS) dans le fichier.",
   "Before proposal": "Avant proposition",
   "AI generation is unavailable until the operator configures the report worker.": "La génération IA sera disponible après configuration du service de rapports par l’administrateur du serveur.",
   "API key storage is disabled until the operator configures LLM_KEY_SECRET.": "L’enregistrement des clés API est désactivé : l’administrateur du serveur doit configurer LLM_KEY_SECRET.",
