@@ -47,6 +47,11 @@ enum BudgetStatus {
   VALIDATED
 }
 
+enum BankAccountKind {
+  CURRENT
+  SAVINGS
+}
+
 enum CategoryKind {
   INCOME
   EXPENSE
@@ -89,6 +94,8 @@ model Household {
   prepayments   LoanPrepayment[]
   reports       Report[]
   categoryRules CategoryRule[]
+  bankAccounts  BankAccount[]
+  apiTokens     ApiToken[]
 }
 
 model User {
@@ -105,6 +112,8 @@ model User {
   sessions      Session[]
   transactions  Transaction[]
   paid          Transaction[] @relation("PaidBy")
+  bankAccounts  BankAccount[]
+  apiTokens     ApiToken[]
   reports       Report[]
 }
 
@@ -225,6 +234,7 @@ model BudgetItem {
   // Une seule réserve par budget : index unique partiel "BudgetItem_one_reserve" écrit à la main (migration 20261105000000_shared_split),
   // inexprimable en Prisma ; toute migration générée qui le supprime doit être corrigée à la main.
   reserve     Boolean      @default(false) // ligne « Réserve imprévus »
+  bankAccount String? // compte dont le salaire a créé cette ligne (synchronisation des budgets) ; null = ligne saisie à la main
   createdAt   DateTime     @default(now())
 
   household Household    @relation(fields: [householdId], references: [id])
@@ -365,4 +375,39 @@ model CategoryRule {
 
   @@unique([householdId, pattern])
   @@index([categoryId])
+}
+
+// Compte bancaire importé : `number` = identifiant du relevé (ACCTID OFX, REVOLUT-COURANT…), propriétaire = un membre, null = compte joint.
+model BankAccount {
+  id          String          @id @default(cuid())
+  householdId String
+  number      String
+  label       String
+  kind        BankAccountKind @default(CURRENT)
+  ownerId     String?
+  createdAt   DateTime        @default(now())
+
+  household Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  owner     User?     @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+
+  @@unique([householdId, number])
+  @@index([ownerId])
+}
+
+// Jeton d'accès MCP (client IA externe) : seule l'empreinte sha256 est gardée ; le jeton agit au nom de son créateur.
+model ApiToken {
+  id          String    @id @default(cuid())
+  householdId String
+  createdById String
+  label       String
+  prefix      String // début du jeton, pour le reconnaître dans la liste
+  tokenHash   String    @unique
+  createdAt   DateTime  @default(now())
+  lastUsedAt  DateTime?
+  revokedAt   DateTime?
+
+  household Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  createdBy User      @relation(fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@index([householdId])
 }

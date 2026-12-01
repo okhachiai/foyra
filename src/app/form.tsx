@@ -5,11 +5,13 @@ import { Icon } from "@/components/ui/icon";
 import { useToast } from "@/components/ui/toaster";
 import { useI18n } from "./i18n";
 
-export type FormState = { error?: string; notice?: string; fields?: Record<string, string> };
+export type FormState = { error?: string; notice?: string; fields?: Record<string, string>; accounts?: { number: string; savings: boolean }[]; reveal?: { token: string; command: string } };
 type Action = (state: FormState, data: FormData) => Promise<FormState>;
 type Ask = { text: string; label: string; danger: boolean; data: FormData };
 
 const StateCtx = createContext<FormState>({});
+/** Last server answer of the enclosing ActionForm (for fields that appear only after an answer). */
+export const useFormState = () => useContext(StateCtx);
 
 /**
  * Form wired to a Server Action. Submitted via onSubmit (not `action=`)

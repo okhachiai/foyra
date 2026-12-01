@@ -77,7 +77,7 @@ export default async function TransactionsPage({ searchParams }: { searchParams:
       </Fold>
 
       <Fold id="bank-import" title={t("Import a bank statement")} className="mb-4">
-        <ImportForm />
+        <ImportForm members={members} />
       </Fold>
 
       <Card variant="table">

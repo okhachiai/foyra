@@ -8,7 +8,7 @@ import { spendingPlanOf } from "@/lib/dashboard";
 import { CopyBudgetPrompt } from "@/app/copy-budget";
 import { configuredProviders } from "@/lib/llm";
 import { prisma } from "@/lib/db";
-import { formatDay, parseDay, periodLabel, todayIn } from "@/lib/ledger";
+import { dateFmt, formatDay, parseDay, periodLabel, todayIn } from "@/lib/ledger";
 import { getI18n } from "@/lib/i18n-server";
 import { centsToInput, formatCents, formatWhole } from "@/lib/money";
 import { Badge } from "@/components/ui/badge";
@@ -23,6 +23,10 @@ import { budgetAction, createBudgetAction, deleteBudgetAction, importBudgetActio
 import { ActionForm, Field } from "@/app/form";
 import { FormModal } from "@/components/ui/form-modal";
 import { Fold, SubFold } from "./fold";
+
+/** A draft has no closing date yet (set at validation): only its opening day is shown. */
+const fromLabel = (d: Date, intl: string) => dateFmt({ day: "numeric", month: "short", year: "numeric" }, intl).format(d);
+
 
 /** Planned lines split by their category type (see groupOf); a line without a category is variable. English source labels. */
 const SECTIONS: [Group, string][] = [
@@ -86,7 +90,7 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
           const p = budgetPeriod(x), [tone, text] = STATE_BADGE[periodState(p, todayDate)];
           return (
             <li key={x.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-hairline py-2 first:border-t-0">
-              <Link href={`/budget?b=${encodeURIComponent(x.id)}`} aria-current={x.id === budget?.id ? "page" : undefined} className="font-semibold">{periodLabel(p, intl)}</Link>
+              <Link href={`/budget?b=${encodeURIComponent(x.id)}`} aria-current={x.id === budget?.id ? "page" : undefined} className="font-semibold">{x.status === "DRAFT" ? t("From {date}", { date: fromLabel(p.start, intl) }) : periodLabel(p, intl)}</Link>
               <Badge tone={tone} dot>{t(text)}</Badge>
               {x.status === "VALIDATED" && <Badge tone="muted">{t("Validated")}</Badge>}
             </li>
@@ -336,7 +340,7 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
             {nodes.map((n, k) => (
               <div key={n.id}>
                 {row(n, { total: n.children.length ? n.total : undefined, shared: n.shared, first: k === 0, last: k === nodes.length - 1 })}
-                {(n.children.length > 0 || draft) && (
+                {(n.children.length > 0 || (draft && n.kind !== "INCOME")) && (
                   <SubFold
                     id={n.categoryId ?? n.label}
                     summary={
@@ -368,7 +372,7 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
         <span className="inline-flex flex-wrap items-center gap-2">
           <Badge dot tone={draft ? "warning" : "success"}>{t(draft ? "Draft" : "Validated")}</Badge>
           <Badge dot tone={STATE_BADGE[state!][0]}>{t(STATE_BADGE[state!][1])}</Badge>
-          {periodLabel(budget.period, intl)} · {t(draft ? "lines editable until validation" : "read-only lines")}
+          {draft ? t("From {date}", { date: fromLabel(budget.period.start, intl) }) : periodLabel(budget.period, intl)} · {t(draft ? "lines editable until validation" : "read-only lines")}
         </span>,
         <ActionForm action={budgetAction} className="inline">
             <input type="hidden" name="budgetId" value={budget.id} />

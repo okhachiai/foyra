@@ -1,8 +1,8 @@
 /** Lecture des relevés OFX (export CIC) : 1.x SGML (balises feuilles non fermées) et 2.x XML. */
-export type RawTx = { bookingDate: string; amountCents: number; label: string; ref: string | null };
+export type RawTx = { bookingDate: string; amountCents: number; label: string; ref: string | null; transfer?: boolean /* virement : candidat à l'appariement entre comptes */ };
 export type OfxStatement = {
   accountId: string; bankId: string | null; kind: "bank" | "card"; currency: string | null;
-  balanceCents: number | null; balanceDate: string | null; transactions: RawTx[];
+  balanceCents: number | null; balanceDate: string | null; transactions: RawTx[]; savings?: boolean;
 };
 export class OfxFormatError extends Error {}
 

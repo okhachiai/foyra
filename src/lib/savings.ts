@@ -52,10 +52,12 @@ export function savingsSeries(months: Date[], paid: { occurredOn: Date; amount: 
 export async function getSavings(householdId: string, month: Date, count = 12) {
   const from = addMonths(month, 1 - count), to = addMonths(month, 1);
   const ids = (await prisma.category.findMany({ where: { householdId, OR: [{ savings: true }, { parent: { savings: true } }] }, select: { id: true } })).map((c) => c.id);
-  const inSavings = { householdId, categoryId: { in: ids } };
+  // L'épargne suivie ici : la poche d'épargne (compte SAVINGS) et les versements saisis à la main ; les virements d'un compte courant (CIC vers livret…) n'y sont pas.
+  const current = (await prisma.bankAccount.findMany({ where: { householdId, kind: "CURRENT" }, select: { number: true } })).map((a) => a.number);
+  const inSavings = { householdId, categoryId: { in: ids }, OR: [{ bankAccount: null }, { bankAccount: { notIn: current } }] };
   const [paid, before, budgets, recent] = await Promise.all([
-    prisma.transaction.findMany({ where: { ...inSavings, occurredOn: { gte: from, lt: to } }, select: { occurredOn: true, amount: true } }),
-    prisma.transaction.aggregate({ where: { ...inSavings, occurredOn: { lt: from } }, _sum: { amount: true } }),
+    prisma.transaction.findMany({ where: { ...inSavings, occurredOn: { gte: from, lt: to } }, select: { occurredOn: true, amount: true, kind: true } }),
+    prisma.transaction.groupBy({ by: ["kind"], where: { ...inSavings, occurredOn: { lt: from } }, _sum: { amount: true } }),
     prisma.budget.findMany({ where: { householdId, startsOn: { gte: from, lt: to } }, include: { items: true } }),
     prisma.transaction.findMany({
       where: { ...inSavings, occurredOn: { lt: to } },
@@ -71,5 +73,6 @@ export async function getSavings(householdId: string, month: Date, count = 12) {
     planned.set(formatMonth(b.startsOn), (planned.get(formatMonth(b.startsOn)) ?? 0) + total);
   }
   const months = Array.from({ length: count }, (_, i) => addMonths(from, i));
-  return { series: savingsSeries(months, paid, planned, before._sum.amount ?? 0), recent };
+  const net = (k: string, n: number) => (k === "INCOME" ? -n : n); // net : un retrait (revenu d'épargne) se déduit
+  return { series: savingsSeries(months, paid.map((p) => ({ occurredOn: p.occurredOn, amount: net(p.kind, p.amount) })), planned, before.reduce((s, b) => s + net(b.kind, b._sum.amount ?? 0), 0)), recent };
 }

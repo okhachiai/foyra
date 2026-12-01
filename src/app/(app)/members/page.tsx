@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, SectionHeader } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icon";
 import { PageHeader } from "@/components/ui/page-header";
-import { createMemberAction } from "@/app/actions";
+import { createMemberAction, updateBankAccountAction } from "@/app/actions";
 import { ActionForm, Field } from "@/app/form";
 import { SettingsNav } from "@/app/nav";
 import { getI18n } from "@/lib/i18n-server";
@@ -14,7 +14,10 @@ import { PasswordInput } from "@/components/ui/password-input";
 export default async function MembersPage() {
   const admin = await requireAdmin();
   const { t } = await getI18n();
-  const members = await prisma.user.findMany({ where: { householdId: admin.householdId }, orderBy: { createdAt: "asc" } });
+  const [members, accounts] = await Promise.all([
+    prisma.user.findMany({ where: { householdId: admin.householdId }, orderBy: { createdAt: "asc" } }),
+    prisma.bankAccount.findMany({ where: { householdId: admin.householdId }, orderBy: [{ kind: "asc" }, { createdAt: "asc" }] }),
+  ]);
   return (
     <>
       <PageHeader
@@ -60,6 +63,28 @@ export default async function MembersPage() {
             <div className="form-actions"><button type="submit">{t("Create the member")}</button></div>
           </ActionForm>
         </Card>
+        {accounts.length > 0 && (
+          <Card className="lg:col-span-2">
+            <SectionHeader title={t("Bank accounts")} subtitle={t("Each imported account belongs to a member, or is joint. Its transactions follow.")} />
+            <ul className="m-0 grid list-none gap-3 p-0">
+              {accounts.map((a) => (
+                <li key={a.id}>
+                  <ActionForm action={updateBankAccountAction} className="flex flex-wrap items-end gap-3">
+                    <input type="hidden" name="id" value={a.id} />
+                    <Field name="label" label={`${t(a.kind === "SAVINGS" ? "Savings account" : "Current account")} · ${a.number}`}><input name="label" defaultValue={a.label} required maxLength={100} /></Field>
+                    <Field name="ownerId" label={t("Owner")}>
+                      <select name="ownerId" defaultValue={a.ownerId ?? "joint"}>
+                        <option value="joint">{t("Joint account")}</option>
+                        {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                      </select>
+                    </Field>
+                    <div className="form-actions"><button type="submit">{t("Save")}</button></div>
+                  </ActionForm>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
       </div>
     </>
   );

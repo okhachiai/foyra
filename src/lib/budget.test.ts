@@ -2,7 +2,7 @@ import { monthPeriod } from "./period";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setupHousehold } from "./auth";
 import {
-  actualTotals, addItem, budgetSeeds, budgetTotals, buildTree, envelopes, incomeLines, carryOver, closeBudget, createBudget, deleteBudget, fromTemplates, validateBudget, getBudgetById, getBudgetOn, moveItem, neighbours, parseMonth, pickBudget, removeItem, saveItems, setBudgetPeriod, setBudgetStatus, uncoveredFixedLines, type Item,
+  actualTotals, addItem, budgetSeeds, budgetTotals, buildTree, envelopes, incomeLines, carryOver, addIncomeLine, closeBudget, createBudget, deleteBudget, fromTemplates, validateBudget, getBudgetById, getBudgetOn, moveItem, neighbours, parseMonth, pickBudget, removeItem, saveItems, setBudgetPeriod, setBudgetStatus, uncoveredFixedLines, type Item,
 } from "./budget";
 import { updateCategory } from "./categories";
 import { prisma } from "./db";
@@ -197,7 +197,9 @@ describe("budget mensuel", () => {
     expect(proposed.length).toBeGreaterThan(0);
     const b = await createBudget(hh, monthPeriod(nov), [{ label: "Salaire", amount: 250000, categoryId: proposed[0].categoryId }, { label: "Prime", amount: 30000, categoryId: "étranger" }]);
     const inc = (await items(b.id)).filter((i) => i.kind === "INCOME").sort((x, y) => x.sortOrder - y.sortOrder);
-    expect(inc.map((i) => [i.label, i.amount, i.categoryId])).toEqual([["Salaire", 250000, proposed[0].categoryId], ["Prime", 30000, null]]);
+    // Le revenu saisi remplace la ligne de sa catégorie ; les autres catégories de revenu du catalogue restent (à 0).
+    expect(inc.slice(0, 2).map((i) => [i.label, i.amount, i.categoryId])).toEqual([["Salaire", 250000, proposed[0].categoryId], ["Prime", 30000, null]]);
+    expect(inc.slice(2).map((i) => i.categoryId).sort()).toEqual(proposed.slice(1).map((p) => p.categoryId).sort());
     expect((await getBudgetOn(hh, nov))!.totals.income).toBe(280000);
   });
 
@@ -295,6 +297,17 @@ describe("budget mensuel", () => {
     // Structure : Loyer reste sous Logement.
     const logement = next.find((i) => i.label === "Housing")!;
     expect(next.find((i) => i.label === "Rent")!.parentId).toBe(logement.id);
+  });
+
+  it("Reprise : une catégorie ajoutée au catalogue depuis le budget précédent apparaît dans le suivant (revenu à plat)", async () => {
+    const o = await createBudget(hh, monthPeriod(oct));
+    const parent = await prisma.category.findFirstOrThrow({ where: { householdId: hh, name: "Income", parentId: null } });
+    const caf = await prisma.category.create({ data: { householdId: hh, kind: "INCOME", name: "CAF", parentId: parent.id, isTemplate: true } });
+    const gym = await prisma.category.create({ data: { householdId: hh, kind: "EXPENSE", name: "Sport", isTemplate: true } });
+    const next = await items((await createBudget(hh, monthPeriod(nov))).id);
+    expect(next.find((i) => i.categoryId === caf.id)).toMatchObject({ label: "CAF", parentId: null });
+    expect(next.some((i) => i.categoryId === gym.id)).toBe(true);
+    expect((await items(o.id)).some((i) => i.categoryId === caf.id)).toBe(false);
   });
 
   it("Historique indépendant : modifier novembre ou le catalogue ne change pas octobre", async () => {
@@ -452,5 +465,23 @@ describe("budget mensuel", () => {
     const ob = await createBudget(other, monthPeriod(nov));
     await saveItems(other, ob.id, new Map([[loyer.id, fields(loyer, { amount: 1 })]]));
     expect((await find(b.id, "Rent")).amount).toBe(0);
+  });
+});
+
+describe("lignes de salaire (synchronisation des comptes)", () => {
+  it("createBudget garde la marque du compte ; elle n'est pas reprise au budget suivant", async () => {
+    const b = await createBudget(hh, monthPeriod(nov), [{ label: "Paul", amount: 200000, categoryId: null, bankAccount: "111" }]);
+    expect((await find(b.id, "Paul")).bankAccount).toBe("111");
+    const next = await createBudget(hh, monthPeriod(parseMonth("2026-12")!));
+    expect((await items(next.id)).some((i) => i.bankAccount)).toBe(false);
+  });
+  it("addIncomeLine ajoute une ligne de revenu marquée à un brouillon, refuse un budget validé", async () => {
+    const b = await createBudget(hh, monthPeriod(nov), [{ label: "Paul", amount: 200000, categoryId: null, bankAccount: "111" }]);
+    await addIncomeLine(hh, b.id, { label: "Léa", amount: 150000, categoryId: null, bankAccount: "222" });
+    const lea = await find(b.id, "Léa");
+    expect(lea).toMatchObject({ kind: "INCOME", amount: 150000, included: true, bankAccount: "222" });
+    expect(lea.sortOrder).toBeGreaterThan((await find(b.id, "Paul")).sortOrder);
+    await validateBudget(hh, b.id, parseDay("2026-11-30")!);
+    await expect(addIncomeLine(hh, b.id, { label: "X", amount: 1, categoryId: null, bankAccount: "333" })).rejects.toThrow(LedgerError);
   });
 });

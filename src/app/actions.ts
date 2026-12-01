@@ -21,7 +21,12 @@ import { parseCents } from "@/lib/money";
 import { applyPlan, exportBudgetPrompt, requestReport, retryReport, undoPlan } from "@/lib/report";
 import { importBudget, parseBudgetFile } from "@/lib/budget-file";
 import { addSaving } from "@/lib/savings";
-import { importOfx, learnRule } from "@/lib/bank/import";
+import { importFiles, learnRule } from "@/lib/bank/import";
+import { MAX_FILE_BYTES } from "@/lib/bank/read";
+import { syncSalaryBudgets } from "@/lib/bank/salary";
+import { updateBankAccount } from "@/lib/bank/accounts";
+import { RESET_PARTS, resetParts, type ResetPart } from "@/lib/reset";
+import { createApiToken, revokeApiToken } from "@/lib/mcp/tokens";
 import { OfxFormatError } from "@/lib/bank/ofx";
 import type { FormState } from "./form";
 import { itemFlags, sharedField, str } from "./form-fields";
@@ -177,6 +182,25 @@ export async function setDisabledAction(_: FormState, fd: FormData): Promise<For
     ?? (disable ? done(`/members/${encodeURIComponent(id)}`, "Account disabled. This member can no longer sign in.", { type: "warning" }) : done(`/members/${encodeURIComponent(id)}`, "Account re-enabled."));
 }
 
+export async function updateBankAccountAction(_: FormState, fd: FormData): Promise<FormState> {
+  const admin = await requireAdmin();
+  const errors: Errors = {};
+  const label = requiredField(fd, "label", errors).slice(0, 100);
+  if (failed(errors)) return { fields: errors };
+  const owner = str(fd, "ownerId");
+  return (await run(() => updateBankAccount(admin.householdId, str(fd, "id"), { label, ownerId: owner === "joint" ? null : owner })))
+    ?? done("/members", "Account {name} updated.", { vars: { name: label } });
+}
+
+/** Remise à zéro des parties cochées : administrateur ; la confirmation est la modale du formulaire. */
+export async function resetDataAction(_: FormState, fd: FormData): Promise<FormState> {
+  const admin = await requireAdmin();
+  const parts = RESET_PARTS.filter((p): p is ResetPart => fd.getAll("part").includes(p));
+  if (!parts.length) return { error: "Select at least one item to delete." };
+  const count = Object.values(await resetParts(admin.householdId, parts)).reduce((n, c) => n + c, 0);
+  return done("/settings", "{count} items deleted.", { vars: { count }, type: "warning" });
+}
+
 // --- Preferences ---
 
 /** Chosen provider: empty → null (first configured); only configured providers are accepted. */
@@ -323,7 +347,7 @@ export async function createEntryAction(_: FormState, fd: FormData): Promise<For
 }
 
 export async function updateTransactionAction(_: FormState, fd: FormData): Promise<FormState> {
-  const { householdId } = await requireUser();
+  const { householdId, household } = await requireUser();
   const errors: Errors = {};
   const input = entryFields(fd, errors);
   if (failed(errors)) return { fields: errors };
@@ -331,26 +355,36 @@ export async function updateTransactionAction(_: FormState, fd: FormData): Promi
   const failure = await run(async () => {
     await updateEntry(householdId, id, input);
     if (input.categoryId) await learnRule(householdId, id); // opération importée : retient le marchand
+    if (input.categoryId && input.kind === "INCOME") await syncSalaryBudgets(householdId, parseDay(todayIn(household.timezone))!); // un salaire classé à la main ouvre son budget
   });
   return failure ?? done(`/transactions?m=${formatMonth(input.occurredOn)}`, "Transaction updated.");
 }
 
-/** Import of a bank statement (OFX, all accounts): new operations only, categorised by the rules, internal transfers skipped. */
+/**
+ * Import of bank statements (OFX, Revolut CSV; several files, all accounts): new operations only, categorised by the rules,
+ * internal transfers skipped. A new account first asks its owner (nothing is imported), then salaries open draft budgets.
+ */
 export async function importBankAction(_: FormState, fd: FormData): Promise<FormState> {
   const user = await requireUser();
-  const file = fd.get("file");
-  if (!(file instanceof File) || !file.size) return { error: "Choose a bank statement (.ofx)." };
-  if (file.size > 5_000_000) return { error: "File too large (5 MB maximum)." };
-  let res: Awaited<ReturnType<typeof importOfx>> | null = null;
+  const picked = fd.getAll("file").filter((f): f is File => f instanceof File && f.size > 0);
+  if (!picked.length) return { error: "Choose a bank statement." };
+  if (picked.some((f) => f.size > MAX_FILE_BYTES)) return { error: "File too large (5 MB maximum)." };
+  const owners = Object.fromEntries([...fd.entries()].flatMap(([k, v]) => (k.startsWith("owner:") && typeof v === "string" ? [[k.slice(6), v]] : [])));
+  let out: Awaited<ReturnType<typeof importFiles>>;
   try {
-    res = await importOfx(user.householdId, user.id, new Uint8Array(await file.arrayBuffer()));
+    const files = await Promise.all(picked.map(async (f) => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) })));
+    out = await importFiles(user.householdId, user.id, files, owners);
   } catch (e) {
-    if (e instanceof OfxFormatError) return { error: e.message };
+    if (e instanceof OfxFormatError || e instanceof LedgerError) return { error: e.message };
     throw e;
   }
-  return done("/transactions", "{added} imported, {duplicates} already known, {transfers} internal transfers skipped, {open} to categorise.", {
-    vars: { added: res.added, duplicates: res.duplicates, transfers: res.transfers, open: res.added - res.categorized },
-  });
+  if ("needOwners" in out) return { accounts: out.needOwners, notice: "Say who owns each account, then import again." };
+  const res = out.result;
+  const sync = await syncSalaryBudgets(user.householdId, parseDay(todayIn(user.household.timezone))!);
+  const vars = { added: res.added, duplicates: res.duplicates, transfers: res.transfers, open: res.added - res.categorized, created: sync.created, completed: sync.completed, skipped: sync.skipped.length };
+  return done("/transactions", sync.skipped.length
+    ? "{added} imported, {duplicates} already known, {transfers} internal transfers skipped, {open} to categorise. Budgets: {created} created, {completed} completed, {skipped} left untouched (validated, entered by hand or overlapping)."
+    : "{added} imported, {duplicates} already known, {transfers} internal transfers skipped, {open} to categorise. Budgets: {created} created, {completed} completed.", { vars });
 }
 
 export async function deleteTransactionAction(_: FormState, fd: FormData): Promise<FormState> {
@@ -711,4 +745,28 @@ export async function undoPlanAction(_: FormState, fd: FormData): Promise<FormSt
   const user = await requireUser();
   const id = str(fd, "reportId");
   return (await run(() => undoPlan(user, id))) ?? done(`/reports?id=${encodeURIComponent(id)}`, "The previous allocation has been restored.");
+}
+
+// --- MCP access (an external AI client acting as the admin who created the token) ---
+
+/** Public address of the app: APP_URL, else what the proxy/browser sent. */
+async function appUrl() {
+  if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "");
+  const h = await headers();
+  return `${h.get("x-forwarded-proto") ?? "http"}://${h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000"}`;
+}
+
+export async function createApiTokenAction(_: FormState, fd: FormData): Promise<FormState> {
+  const admin = await requireAdmin();
+  const errors: Errors = {};
+  const label = requiredField(fd, "label", errors).slice(0, 60);
+  if (failed(errors)) return { fields: errors };
+  const { token } = await createApiToken(admin.householdId, admin.id, label);
+  revalidatePath("/settings");
+  return { reveal: { token, command: `claude mcp add --transport http foyra ${await appUrl()}/api/mcp --header "Authorization: Bearer ${token}"` } };
+}
+
+export async function revokeApiTokenAction(_: FormState, fd: FormData): Promise<FormState> {
+  const admin = await requireAdmin();
+  return (await run(() => revokeApiToken(admin.householdId, str(fd, "id")))) ?? done("/settings", "Access revoked.");
 }

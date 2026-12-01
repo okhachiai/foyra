@@ -12,6 +12,7 @@ export const formatMonth = (month: Date) => month.toISOString().slice(0, 7);
 export type Item = {
   id: string; parentId: string | null; categoryId: string | null; kind: CategoryKind;
   label: string; amount: number; included: boolean; recurring: boolean; sortOrder: number;
+  bankAccount?: string | null; // salaire d'un compte (ligne créée par la synchro)
   shared: boolean; reserve: boolean; // ligne commune (sinon personnelle) ; « Réserve imprévus »
   category?: { fixed: boolean; savings?: boolean } | null; // charge fixe, variable ou épargne : lue sur la catégorie d'une ligne principale
 };
@@ -128,11 +129,13 @@ export function envelopes(tree: (Node & { actual: number })[]): { lines: Envelop
 
 /** Versé dans la période sur les catégories d'épargne (et leurs sous-catégories), opérations communes et personnelles. */
 async function savedIn(householdId: string, period: Period, db: Db = prisma) {
-  const r = await db.transaction.aggregate({
+  const r = await db.transaction.groupBy({
+    by: ["kind"],
     where: { householdId, occurredOn: periodRange(period), category: { OR: [{ savings: true }, { parent: { savings: true } }] } },
     _sum: { amount: true },
   });
-  return r._sum.amount ?? 0;
+  // Net : un retour d'épargne (revenu dans la catégorie d'épargne) vient en déduction.
+  return r.reduce((s, x) => s + (x.kind === "INCOME" ? -1 : 1) * (x._sum.amount ?? 0), 0);
 }
 
 /**
@@ -146,7 +149,11 @@ export async function actualTotals(householdId: string, period: Period) {
   ]);
   const top = new Map(categories.map((c) => [c.id, c.parent ?? c]));
   const t: Record<Group, number> = { income: 0, fixed: 0, savings: 0, variable: 0 };
-  for (const s of sums) t[groupOf({ kind: s.kind, category: s.categoryId ? top.get(s.categoryId) : null })] += s._sum.amount ?? 0;
+  for (const s of sums) {
+    const cat = s.categoryId ? top.get(s.categoryId) : null, n = s._sum.amount ?? 0;
+    if (s.kind === "INCOME" && cat?.savings) t.savings -= n; // retour d'épargne : ni un revenu, ni une dépense, il réduit l'épargne
+    else t[groupOf({ kind: s.kind, category: cat })] += n;
+  }
   return withRemaining(t);
 }
 
@@ -162,14 +169,20 @@ export const budgetPeriod = (b: { startsOn: Date; endsOn: Date }): Period => ({ 
  */
 async function actualIn(householdId: string, period: Period, db: Db) {
   const sums = await db.transaction.groupBy({
-    by: ["categoryId", "shared"],
+    by: ["categoryId", "shared", "bankAccount"],
     where: { householdId, occurredOn: periodRange(period) },
     _sum: { amount: true },
   });
-  const sum = new Map(sums.map((s) => [`${s.categoryId}:${s.shared}`, s._sum.amount ?? 0]));
+  const sum = new Map<string, number>(), byAccount = new Map<string, number>();
+  for (const s of sums) {
+    const n = s._sum.amount ?? 0;
+    sum.set(`${s.categoryId}:${s.shared}`, (sum.get(`${s.categoryId}:${s.shared}`) ?? 0) + n);
+    byAccount.set(`${s.categoryId}:${s.bankAccount}`, (byAccount.get(`${s.categoryId}:${s.bankAccount}`) ?? 0) + n);
+  }
   const at = (categoryId: string, shared: boolean) => sum.get(`${categoryId}:${shared}`) ?? 0;
-  return (i: Pick<Item, "categoryId">, top: Pick<Item, "kind" | "shared">) =>
-    !i.categoryId ? 0 : top.kind === "INCOME" ? at(i.categoryId, true) + at(i.categoryId, false) : at(i.categoryId, top.shared);
+  // Ligne de salaire d'un compte (créée par l'import) : seules les rentrées de ce compte ; sinon toute la catégorie.
+  return (i: Pick<Item, "categoryId" | "bankAccount">, top: Pick<Item, "kind" | "shared">) =>
+    !i.categoryId ? 0 : top.kind === "INCOME" ? (i.bankAccount ? byAccount.get(`${i.categoryId}:${i.bankAccount}`) ?? 0 : at(i.categoryId, true) + at(i.categoryId, false)) : at(i.categoryId, top.shared);
 }
 
 /**
@@ -246,17 +259,42 @@ async function insertSeeds(tx: Db, householdId: string, budgetId: string, seeds:
   }
 }
 
-/** Lignes de départ d'un nouveau budget ouvert le `start` selon le réglage du foyer : reprise du dernier budget antérieur, sinon modèles. */
-export async function budgetSeeds(db: Db, householdId: string, start: Date): Promise<Seed[]> {
-  const household = await db.household.findUniqueOrThrow({ where: { id: householdId } });
-  if (household.budgetSource === "PREVIOUS") {
-    const previous = await db.budget.findFirst({ where: { householdId, startsOn: { lt: start } }, orderBy: { startsOn: "desc" }, include: { items: true } });
-    if (previous) return carryOver(previous.items);
+type SeedLine = Omit<Item, "id" | "parentId" | "category">;
+
+/** Catégories actives (modèles) absentes du budget de départ : elles y sont ajoutées, sous leur parent s'il y est déjà. */
+function withMissingTemplates(base: Seed[], templates: Seed[], known: (string | null)[]): Seed[] {
+  const out = base.map((b) => ({ ...b, children: [...b.children] }));
+  const has = new Set([...known, ...out.flatMap((b) => [b.categoryId, ...b.children.map((c) => c.categoryId)])]); // known : lignes du budget précédent, même non récurrentes (retirées exprès)
+  for (const t of templates) {
+    const at = out.find((b) => b.categoryId === t.categoryId);
+    if (at) at.children.push(...t.children.filter((c) => !has.has(c.categoryId)));
+    else out.push({ ...t, children: t.children.filter((c) => !has.has(c.categoryId)) });
   }
-  return fromTemplates(await db.category.findMany({ where: { householdId, parentId: null }, include: { children: true } }));
+  return out;
 }
 
-export type IncomeLine = { label: string; amount: number; categoryId: string | null };
+/** Revenus à plat : une ligne par catégorie de revenu (sous-lignes à la place de leur parent), sans sous-catégories. */
+function flatIncome(seeds: Seed[]): Seed[] {
+  const lines: SeedLine[] = seeds.filter((s) => s.kind === "INCOME").flatMap(({ children, ...top }) => (children.length ? children : [top]));
+  return [...lines.map((l, sortOrder) => ({ ...l, sortOrder, children: [] })), ...seeds.filter((s) => s.kind !== "INCOME")];
+}
+
+/**
+ * Lignes de départ d'un nouveau budget ouvert le `start` selon le réglage du foyer : reprise du dernier budget antérieur, sinon modèles.
+ * Dans les deux cas, toute catégorie du catalogue (modèle actif) figure dans le budget ; les revenus sont à plat.
+ */
+export async function budgetSeeds(db: Db, householdId: string, start: Date): Promise<Seed[]> {
+  const household = await db.household.findUniqueOrThrow({ where: { id: householdId } });
+  const templates = fromTemplates(await db.category.findMany({ where: { householdId, parentId: null }, include: { children: true } }));
+  if (household.budgetSource === "PREVIOUS") {
+    const previous = await db.budget.findFirst({ where: { householdId, startsOn: { lt: start } }, orderBy: { startsOn: "desc" }, include: { items: true } });
+    if (previous) return flatIncome(withMissingTemplates(carryOver(previous.items), flatIncome(templates), previous.items.map((i) => i.categoryId))); // revenus à plat des deux côtés : la catégorie parente « Income » ne revient pas
+  }
+  return flatIncome(templates);
+}
+
+/** `bankAccount` : compte dont le salaire a créé la ligne (synchronisation des budgets) ; absent = saisie à la main. */
+export type IncomeLine = { label: string; amount: number; categoryId: string | null; bankAccount?: string };
 
 /** Revenus proposés à la création : lignes de revenu des seeds, à plat (sous-lignes à la place de leur parent). */
 export const incomeLines = (seeds: Seed[]): IncomeLine[] =>
@@ -304,13 +342,14 @@ export async function createBudget(householdId: string, period: Period, incomes?
       let seeds = await budgetSeeds(tx, householdId, period.start);
       if (incomes) {
         const own = new Set((await tx.category.findMany({ where: { householdId, kind: "INCOME" }, select: { id: true } })).map((c) => c.id));
-        seeds = [
-          ...incomes.map((i, sortOrder) => ({
-            ...i, categoryId: i.categoryId && own.has(i.categoryId) ? i.categoryId : null,
-            kind: "INCOME" as const, included: true, recurring: true, shared: true, reserve: false, sortOrder, children: [],
-          })),
-          ...seeds.filter((s) => s.kind !== "INCOME"),
-        ];
+        const lines = incomes.map((i, sortOrder) => ({
+          ...i, categoryId: i.categoryId && own.has(i.categoryId) ? i.categoryId : null,
+          kind: "INCOME" as const, included: true, recurring: true, shared: true, reserve: false, sortOrder, children: [],
+        }));
+        // Les revenus saisis (salaires) remplacent la ligne de même catégorie ; les autres catégories de revenu restent (montant du modèle).
+        const taken = new Set(lines.flatMap((l) => (l.categoryId ? [l.categoryId] : [])));
+        const rest = seeds.filter((s) => s.kind === "INCOME" && !(s.categoryId && taken.has(s.categoryId))).map((s, k) => ({ ...s, sortOrder: lines.length + k }));
+        seeds = [...lines, ...rest, ...seeds.filter((s) => s.kind !== "INCOME")];
       }
       const budget = await tx.budget.create({ data: { householdId, startsOn: period.start, endsOn: period.end } });
       await insertSeeds(tx, householdId, budget.id, seeds);
@@ -320,6 +359,24 @@ export async function createBudget(householdId: string, period: Period, incomes?
     if (overlapError(e)) throw new LedgerError(OVERLAP, "startsOn");
     throw e;
   }
+}
+
+/** Ajoute une ligne de revenu marquée du compte à un budget brouillon (second salaire du cycle) ; refusée si le budget est validé. */
+export async function addIncomeLine(householdId: string, budgetId: string, line: IncomeLine & { bankAccount: string }) {
+  await prisma.$transaction(async (tx) => {
+    await lockBudget(tx, householdId, budgetId);
+    const own = line.categoryId ? await tx.category.findFirst({ where: { id: line.categoryId, householdId, kind: "INCOME" }, select: { id: true } }) : null;
+    // La ligne de cette catégorie existe déjà sans compte (modèle à 0) : on la remplit au lieu d'en ajouter une seconde.
+    const free = own ? await tx.budgetItem.findFirst({ where: { budgetId, kind: "INCOME", categoryId: own.id, bankAccount: null, parentId: null }, orderBy: { sortOrder: "asc" } }) : null;
+    if (free) {
+      await tx.budgetItem.update({ where: { id: free.id }, data: { label: line.label, amount: line.amount, bankAccount: line.bankAccount, included: true } });
+      return;
+    }
+    const last = await tx.budgetItem.aggregate({ where: { budgetId }, _max: { sortOrder: true } });
+    await tx.budgetItem.create({
+      data: { householdId, budgetId, kind: "INCOME", label: line.label, amount: line.amount, categoryId: own?.id ?? null, bankAccount: line.bankAccount, included: true, recurring: true, shared: true, sortOrder: (last._max.sortOrder ?? -1) + 1 },
+    });
+  });
 }
 
 /** Change les dates d'ouverture et de fermeture (le réel de la période suit : il est recalculé sur les nouvelles dates). */

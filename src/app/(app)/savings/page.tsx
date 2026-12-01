@@ -189,7 +189,7 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
                       <small className="block truncate text-label text-faint">{dateFmt({ dateStyle: "short" }, intl).format(r.occurredOn)} · {r.paidBy.name}</small>
                     </span>
                     <span className="flex shrink-0 flex-col items-end gap-1">
-                      <b className="ab-num text-heading">{money(r.amount)}</b>
+                      <b className="ab-num text-heading">{r.kind === "INCOME" ? "−" : ""}{money(r.amount)}</b>
                       <Badge dot tone={r.shared ? "success" : "muted"}>{t(r.shared ? "Shared" : "Personal")}</Badge>
                     </span>
                   </Link>
