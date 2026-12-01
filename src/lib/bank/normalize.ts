@@ -36,6 +36,12 @@ export function merchantKey(label: string): string {
   return words.slice(0, MAX_WORDS).join(" ") || stripAccents(label || "?").toUpperCase().trim().slice(0, 40);
 }
 
+/** Clé sans nom de commerce (« T C2520… CARTE X308 », « 2 PAIEMENTS … T ») : ne jamais en faire une règle, elle avalerait des opérations sans rapport. */
+export const isOpaqueKey = (key: string) => key.length < 3 || /^(?:T|\d* ?PAIEMENTS?(?: T)?)$/.test(key);
+
+/** Le motif d'une règle doit former des mots entiers de la clé (« T » ne doit pas toucher « TCL LYON »). */
+export const keyHasPattern = (key: string, pattern: string) => ` ${key} `.includes(` ${pattern} `);
+
 /** Identifiant stable d'une opération ; `occurrence` distingue deux opérations identiques le même jour. */
 export const dedupeKey = (bookingDate: string, amountCents: number, label: string, occurrence: number) =>
   createHash("sha1").update(`${bookingDate}|${amountCents}|${stripAccents(label).toUpperCase().replace(/\s+/g, " ").trim()}|${occurrence}`).digest("hex");

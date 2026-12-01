@@ -1,16 +1,21 @@
 import { requireUser } from "@/lib/auth";
 import { Card, SectionHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
-import { updateHouseholdAction, updateProfileAction } from "@/app/actions";
+import { createApiTokenAction, revokeApiTokenAction, updateHouseholdAction, updateProfileAction } from "@/app/actions";
 import { ActionForm, Field } from "@/app/form";
 import { SettingsNav } from "@/app/nav";
 import { LanguageSwitch } from "@/components/ui/language-switch";
 import { getI18n } from "@/lib/i18n-server";
+import { dateFmt } from "@/lib/ledger";
+import { listApiTokens } from "@/lib/mcp/tokens";
+import { TokenReveal } from "./token-reveal";
 
 export default async function SettingsPage() {
   const user = await requireUser();
-  const { t } = await getI18n();
+  const { t, intl } = await getI18n();
   const admin = user.role === "ADMIN";
+  const tokens = admin ? await listApiTokens(user.householdId) : [];
+  const day = (d: Date) => dateFmt({ dateStyle: "medium" }, intl).format(d);
 
   return (
     <>
@@ -53,6 +58,40 @@ export default async function SettingsPage() {
             </fieldset>
           </ActionForm>
         </Card>
+        {admin && (
+          <Card className="lg:col-span-2">
+            <SectionHeader title={t("AI access (MCP)")} subtitle={t("Let your own AI assistant (Claude Code, Claude Desktop…) sort operations and edit them. It acts as you, with an access key you can revoke.")} />
+            <ActionForm action={createApiTokenAction}>
+              <Field name="label" label={t("Name of this access")}>
+                <input name="label" required maxLength={60} placeholder={t("e.g. Claude on my laptop")} />
+              </Field>
+              <div className="form-actions"><button type="submit">{t("Create access key")}</button></div>
+              <TokenReveal />
+            </ActionForm>
+            {tokens.length === 0 ? (
+              <p className="m-0 text-sm text-muted">{t("No access key yet.")}</p>
+            ) : (
+              <ul className="m-0 flex list-none flex-col gap-2 p-0">
+                {tokens.map((k) => (
+                  <li key={k.id} className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="min-w-0">
+                      <strong>{k.label}</strong> <code dir="ltr">{k.prefix}…</code>
+                      <span className="block text-label text-muted">
+                        {k.revokedAt ? t("Revoked") : `${t("Created {date}", { date: day(k.createdAt) })} · ${k.lastUsedAt ? t("Last used {date}", { date: day(k.lastUsedAt) }) : t("Never used")}`}
+                      </span>
+                    </span>
+                    {!k.revokedAt && (
+                      <ActionForm action={revokeApiTokenAction} className="m-0" confirm={t("Revoke “{label}”? The AI client using it loses access immediately.", { label: k.label })}>
+                        <input type="hidden" name="id" value={k.id} />
+                        <button type="submit" className="secondary danger">{t("Revoke")}</button>
+                      </ActionForm>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        )}
       </div>
     </>
   );

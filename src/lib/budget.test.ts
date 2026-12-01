@@ -2,7 +2,7 @@ import { monthPeriod } from "./period";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setupHousehold } from "./auth";
 import {
-  actualTotals, addItem, budgetSeeds, budgetTotals, buildTree, envelopes, incomeLines, carryOver, closeBudget, createBudget, deleteBudget, fromTemplates, validateBudget, getBudgetById, getBudgetOn, moveItem, neighbours, parseMonth, pickBudget, removeItem, saveItems, setBudgetPeriod, setBudgetStatus, uncoveredFixedLines, type Item,
+  actualTotals, addItem, budgetSeeds, budgetTotals, buildTree, envelopes, incomeLines, carryOver, addIncomeLine, closeBudget, createBudget, deleteBudget, fromTemplates, validateBudget, getBudgetById, getBudgetOn, moveItem, neighbours, parseMonth, pickBudget, removeItem, saveItems, setBudgetPeriod, setBudgetStatus, uncoveredFixedLines, type Item,
 } from "./budget";
 import { updateCategory } from "./categories";
 import { prisma } from "./db";
@@ -452,5 +452,23 @@ describe("budget mensuel", () => {
     const ob = await createBudget(other, monthPeriod(nov));
     await saveItems(other, ob.id, new Map([[loyer.id, fields(loyer, { amount: 1 })]]));
     expect((await find(b.id, "Rent")).amount).toBe(0);
+  });
+});
+
+describe("lignes de salaire (synchronisation des comptes)", () => {
+  it("createBudget garde la marque du compte ; elle n'est pas reprise au budget suivant", async () => {
+    const b = await createBudget(hh, monthPeriod(nov), [{ label: "Paul", amount: 200000, categoryId: null, bankAccount: "111" }]);
+    expect((await find(b.id, "Paul")).bankAccount).toBe("111");
+    const next = await createBudget(hh, monthPeriod(parseMonth("2026-12")!));
+    expect((await items(next.id)).some((i) => i.bankAccount)).toBe(false);
+  });
+  it("addIncomeLine ajoute une ligne de revenu marquée à un brouillon, refuse un budget validé", async () => {
+    const b = await createBudget(hh, monthPeriod(nov), [{ label: "Paul", amount: 200000, categoryId: null, bankAccount: "111" }]);
+    await addIncomeLine(hh, b.id, { label: "Léa", amount: 150000, categoryId: null, bankAccount: "222" });
+    const lea = await find(b.id, "Léa");
+    expect(lea).toMatchObject({ kind: "INCOME", amount: 150000, included: true, bankAccount: "222" });
+    expect(lea.sortOrder).toBeGreaterThan((await find(b.id, "Paul")).sortOrder);
+    await validateBudget(hh, b.id, parseDay("2026-11-30")!);
+    await expect(addIncomeLine(hh, b.id, { label: "X", amount: 1, categoryId: null, bankAccount: "333" })).rejects.toThrow(LedgerError);
   });
 });

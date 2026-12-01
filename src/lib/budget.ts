@@ -256,7 +256,8 @@ export async function budgetSeeds(db: Db, householdId: string, start: Date): Pro
   return fromTemplates(await db.category.findMany({ where: { householdId, parentId: null }, include: { children: true } }));
 }
 
-export type IncomeLine = { label: string; amount: number; categoryId: string | null };
+/** `bankAccount` : compte dont le salaire a créé la ligne (synchronisation des budgets) ; absent = saisie à la main. */
+export type IncomeLine = { label: string; amount: number; categoryId: string | null; bankAccount?: string };
 
 /** Revenus proposés à la création : lignes de revenu des seeds, à plat (sous-lignes à la place de leur parent). */
 export const incomeLines = (seeds: Seed[]): IncomeLine[] =>
@@ -320,6 +321,18 @@ export async function createBudget(householdId: string, period: Period, incomes?
     if (overlapError(e)) throw new LedgerError(OVERLAP, "startsOn");
     throw e;
   }
+}
+
+/** Ajoute une ligne de revenu marquée du compte à un budget brouillon (second salaire du cycle) ; refusée si le budget est validé. */
+export async function addIncomeLine(householdId: string, budgetId: string, line: IncomeLine & { bankAccount: string }) {
+  await prisma.$transaction(async (tx) => {
+    await lockBudget(tx, householdId, budgetId);
+    const own = line.categoryId ? await tx.category.findFirst({ where: { id: line.categoryId, householdId, kind: "INCOME" }, select: { id: true } }) : null;
+    const last = await tx.budgetItem.aggregate({ where: { budgetId }, _max: { sortOrder: true } });
+    await tx.budgetItem.create({
+      data: { householdId, budgetId, kind: "INCOME", label: line.label, amount: line.amount, categoryId: own?.id ?? null, bankAccount: line.bankAccount, included: true, recurring: true, shared: true, sortOrder: (last._max.sortOrder ?? -1) + 1 },
+    });
+  });
 }
 
 /** Change les dates d'ouverture et de fermeture (le réel de la période suit : il est recalculé sur les nouvelles dates). */
